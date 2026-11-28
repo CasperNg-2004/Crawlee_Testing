@@ -42,6 +42,7 @@ import {
   pipelineRunForFile,
 } from './output-paths.js';
 import { ocrVisualizationFileName } from './ocr-visualization.js';
+import { makeResizedGoogleImageUrl } from './photo-utils.js';
 import {
   createPhotoOcrCacheKey,
   readPhotoOcrCache,
@@ -107,7 +108,14 @@ const ocrResultCacheEnabled = booleanValue(
   process.env.PHOTO_ANALYSIS_OCR_RESULT_CACHE_ENABLED,
   true,
 );
-const ocrEngine = (process.env.PHOTO_ANALYSIS_OCR_ENGINE?.trim() || 'paddleocr').toLowerCase();
+const ocrEngine = (process.env.PHOTO_ANALYSIS_OCR_ENGINE?.trim() || 'rapidocr').toLowerCase();
+// RapidOCR and PaddleOCR share the Python environment and the model-size and
+// CPU-thread settings; both run the same PP-OCRv6 models.
+const usesPythonOcr = ocrEngine === 'rapidocr' || ocrEngine === 'paddleocr';
+const PYTHON_OCR_WORKERS = {
+  paddleocr: { label: 'PaddleOCR', script: 'src/paddleocr-menu.py', prefix: 'PADDLEOCR_WORKER' },
+  rapidocr: { label: 'RapidOCR', script: 'src/rapidocr-menu.py', prefix: 'RAPIDOCR_WORKER' },
+};
 const paddlePythonPath = resolve(process.env.PHOTO_ANALYSIS_PADDLE_PYTHON?.trim()
   || '.venv-paddleocr/Scripts/python.exe');
 const paddleModelSize = process.env.PHOTO_ANALYSIS_PADDLE_MODEL_SIZE?.trim().toLowerCase() || 'small';
@@ -132,8 +140,8 @@ const requestedPlaceNames = (process.env.PHOTO_ANALYSIS_PLACES?.trim() || '')
   .map((name) => name.trim().toLowerCase())
   .filter(Boolean);
 
-if (!['paddleocr', 'tesseract'].includes(ocrEngine)) {
-  throw new Error('PHOTO_ANALYSIS_OCR_ENGINE must be "paddleocr" or "tesseract".');
+if (!['rapidocr', 'paddleocr', 'tesseract'].includes(ocrEngine)) {
+  throw new Error('PHOTO_ANALYSIS_OCR_ENGINE must be "rapidocr", "paddleocr", or "tesseract".');
 }
 if (!['tiny', 'small', 'medium'].includes(paddleModelSize)) {
   throw new Error('PHOTO_ANALYSIS_PADDLE_MODEL_SIZE must be "tiny", "small", or "medium".');
@@ -202,10 +210,10 @@ async function runAnalysis() {
   let ocrRunner = null;
   try {
     if (pendingPlaces.length) {
-      if (ocrEngine === 'paddleocr') {
+      if (usesPythonOcr) {
         await access(paddlePythonPath).catch(() => {
           throw new Error(
-            `PaddleOCR Python was not found at ${paddlePythonPath}. Run npm run setup:paddleocr first.`,
+            `OCR Python was not found at ${paddlePythonPath}. Run npm run setup:paddleocr first.`,
           );
         });
       }
@@ -230,8 +238,8 @@ async function runAnalysis() {
         const result = await analyzePhoto(photo, classifier, async () => {
           if (!ocrRunner) {
             console.log(`  Starting the reusable ${ocrEngine} OCR worker.`);
-            ocrRunner = ocrEngine === 'paddleocr'
-              ? await createPaddleOcrRunner(join(runRoot, 'other', '.paddleocr-temp'))
+            ocrRunner = usesPythonOcr
+              ? await createPythonOcrRunner(join(runRoot, 'other', `.${ocrEngine}-temp`))
               : await createTesseractOcrRunner();
           }
           return ocrRunner;
@@ -367,7 +375,7 @@ async function recognizeWithOcrCache({ photo, imageUrl, buffer, getOcrWorker }) 
     imageUrl,
     engine: ocrEngine,
     imageSize: ocrImageSize,
-    modelSize: ocrEngine === 'paddleocr' ? paddleModelSize : null,
+    modelSize: usesPythonOcr ? paddleModelSize : null,
     languages: ocrEngine === 'tesseract' ? ocrLanguages : null,
   });
   if (ocrResultCacheEnabled) {
@@ -437,9 +445,10 @@ async function createTesseractOcrRunner() {
   };
 }
 
-async function createPaddleOcrRunner(tempDir) {
+async function createPythonOcrRunner(tempDir) {
   await mkdir(tempDir, { recursive: true });
-  const scriptPath = resolve('src/paddleocr-menu.py');
+  const { label, script, prefix } = PYTHON_OCR_WORKERS[ocrEngine];
+  const scriptPath = resolve(script);
   const child = spawn(paddlePythonPath, [
     scriptPath,
     '--worker',
@@ -465,20 +474,20 @@ async function createPaddleOcrRunner(tempDir) {
   const errors = [];
 
   output.on('line', (line) => {
-    if (line.startsWith('PADDLEOCR_WORKER_READY ')) {
+    if (line.startsWith(`${prefix}_READY `)) {
       ready = true;
       readyResolve();
       return;
     }
-    if (!line.startsWith('PADDLEOCR_WORKER_RESULT ')) return;
+    if (!line.startsWith(`${prefix}_RESULT `)) return;
     try {
-      const message = JSON.parse(line.slice('PADDLEOCR_WORKER_RESULT '.length));
+      const message = JSON.parse(line.slice(`${prefix}_RESULT `.length));
       const request = pending.get(String(message.id));
       if (!request) return;
       pending.delete(String(message.id));
-      request.resolve(normalizePaddleOcrResult(message.result));
+      request.resolve(normalizePythonOcrResult(message.result));
     } catch (error) {
-      console.warn(`  PaddleOCR returned an invalid response: ${conciseError(error)}`);
+      console.warn(`  ${label} returned an invalid response: ${conciseError(error)}`);
     }
   });
   child.stderr.on('data', (chunk) => {
@@ -495,7 +504,7 @@ async function createPaddleOcrRunner(tempDir) {
     closed = true;
     const detail = errors.join(' ').replace(/\s+/g, ' ').trim();
     const error = new Error(
-      `PaddleOCR worker exited with code ${code}${detail ? `: ${detail.slice(-500)}` : '.'}`,
+      `${label} worker exited with code ${code}${detail ? `: ${detail.slice(-500)}` : '.'}`,
     );
     if (!ready) readyReject(error);
     for (const request of pending.values()) request.reject(error);
@@ -505,7 +514,7 @@ async function createPaddleOcrRunner(tempDir) {
   await readyPromise;
   return {
     async recognize(buffer) {
-      if (closed) throw new Error('PaddleOCR worker is not running.');
+      if (closed) throw new Error(`${label} worker is not running.`);
       const requestId = randomUUID();
       const imagePath = join(tempDir, `${requestId}.jpg`);
       await writeFile(imagePath, buffer);
@@ -534,14 +543,17 @@ async function createPaddleOcrRunner(tempDir) {
   };
 }
 
-function normalizePaddleOcrResult(result) {
+function normalizePythonOcrResult(result) {
   const text = cleanOcrText(result?.text);
   const failed = result?.status === 'failed';
   return {
     status: failed ? 'failed' : text ? 'success' : 'none',
-    engine: 'paddleocr',
+    engine: ocrEngine,
     languages: null,
     modelSize: paddleModelSize,
+    // Clockwise page rotation the OCR applied before reading (RapidOCR only).
+    // Line boxes are in the coordinates of that rotated page.
+    pageRotation: ocrEngine === 'rapidocr' ? numberOrNull(result?.pageRotation) : null,
     confidence: result?.meanConfidence == null
       ? null
       : round(Number(result.meanConfidence) * 100, 3),
@@ -653,8 +665,8 @@ function createEmptyReport(startedAt) {
       ocrEngine,
       ocrLanguages: ocrEngine === 'tesseract' ? ocrLanguages : null,
       ocrImageSize,
-      paddleModelSize: ocrEngine === 'paddleocr' ? paddleModelSize : null,
-      paddleCpuThreads: ocrEngine === 'paddleocr' ? paddleCpuThreads : null,
+      paddleModelSize: usesPythonOcr ? paddleModelSize : null,
+      paddleCpuThreads: usesPythonOcr ? paddleCpuThreads : null,
       ocrResultCacheEnabled,
       ocrResultCacheDirectory: ocrResultCacheEnabled ? ocrResultCacheDir : null,
       visualizationMode: 'on_demand',
@@ -958,17 +970,6 @@ function confidenceLabel(score, margin, forcedUnknown) {
   if (score >= 0.65 && margin >= 0.25) return 'high';
   if (score >= minimumCategoryScore && margin >= minimumCategoryMargin) return 'medium';
   return 'low';
-}
-
-function makeResizedGoogleImageUrl(value, size) {
-  try {
-    const url = new URL(value);
-    if (/googleusercontent\.com$/i.test(url.hostname)) {
-      url.pathname = url.pathname.replace(/=[^/=]+$/, `=s${size}`);
-      return url.toString();
-    }
-  } catch {}
-  return value;
 }
 
 function cleanOcrText(value) {

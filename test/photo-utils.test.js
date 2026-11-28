@@ -3,8 +3,18 @@ import test from 'node:test';
 import {
   normalizePhotoTabName,
   parseGoogleUploadDate,
+  makeResizedGoogleImageUrl,
   photoDateRank,
 } from '../src/photo-utils.js';
+
+test('resizes Google photo URLs and leaves other URLs unchanged', () => {
+  assert.equal(
+    makeResizedGoogleImageUrl('https://lh3.googleusercontent.com/gps-cs-s/ABC=w1280-h720-k-no', 1800),
+    'https://lh3.googleusercontent.com/gps-cs-s/ABC=s1800',
+  );
+  assert.equal(makeResizedGoogleImageUrl('https://example.com/a.jpg', 1800), 'https://example.com/a.jpg');
+  assert.equal(makeResizedGoogleImageUrl('not a url', 1800), 'not a url');
+});
 
 test('normalizes the Food and drink photo-tab alias', () => {
   assert.equal(normalizePhotoTabName(' Food and drink '), 'food & drink');

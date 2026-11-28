@@ -27,7 +27,6 @@ import {
 } from './photo-utils.js';
 import { flattenPhotoList, photoListToCsv } from './photo-export.js';
 import { exportRestaurantsToExcel } from './excel-export.js';
-import { extractGoogleReviews, normalizeReviewSort } from './review-scraper.js';
 import { classifyGoogleSafetyState, isSuspiciousEmptyMenu } from './safety.js';
 import {
   createPipelineRun,
@@ -118,12 +117,14 @@ const photoDateBatchSize = positiveInteger(process.env.PHOTO_DATE_BATCH_SIZE, 10
 const photoDateConcurrency = positiveInteger(process.env.PHOTO_DATE_CONCURRENCY, 1);
 const photoDateWaitMs = positiveInteger(process.env.PHOTO_DATE_WAIT_MS, 300);
 const photoProbeConcurrency = positiveInteger(process.env.PHOTO_PROBE_CONCURRENCY, 2);
+// Photo-gallery readiness waits. Each upper bound equals the fixed pause used
+// before readiness checks were added, so a slow Google response is never cut
+// shorter than before.
+const GALLERY_OPEN_MAX_WAIT_MS = 1_500;
+const GALLERY_TAB_MAX_WAIT_MS = 1_500;
+const GALLERY_SCROLL_MAX_WAIT_MS = 650;
+const GALLERY_RESET_MAX_WAIT_MS = 500;
 const photoDebug = strictBooleanValue(process.env.PHOTO_DEBUG, false);
-const scrapeReviews = strictBooleanValue(process.env.SCRAPE_REVIEWS, true);
-const reviewMaxPerPlace = positiveInteger(process.env.REVIEW_MAX_PER_PLACE, 50);
-const reviewScrollRounds = positiveInteger(process.env.REVIEW_SCROLL_ROUNDS, 100);
-const reviewScrollWaitMs = positiveInteger(process.env.REVIEW_SCROLL_WAIT_MS, 250);
-const reviewSort = normalizeReviewSort(process.env.REVIEW_SORT || 'newest');
 const menuMaxAttempts = positiveInteger(process.env.MENU_MAX_ATTEMPTS, 2);
 const menuScrollMaxRounds = positiveInteger(process.env.MENU_SCROLL_MAX_ROUNDS, 80);
 const menuScrollWaitMs = positiveInteger(process.env.MENU_SCROLL_WAIT_MS, 350);
@@ -349,33 +350,11 @@ router.addHandler('DETAIL', async ({ page, request, pushData, log: requestLog })
   delete details.popularTimeLabels;
   const menuResult = await extractGoogleMenu(page);
   const about = await extractAbout(page);
-  let reviewTaskPromise = null;
-  const startReviewTask = () => {
-    if (!reviewTaskPromise) {
-      reviewTaskPromise = extractGoogleReviews(page, {
-        name: details.name,
-        googleMapsUrl: canonicalUrl,
-        reviewCount: details.reviewCount,
-      }, {
-        maxReviews: reviewMaxPerPlace,
-        maxScrollRounds: reviewScrollRounds,
-        scrollWaitMs: reviewScrollWaitMs,
-        sort: reviewSort,
-        safetyCheck: async () => enforceGoogleSafety(page, request),
-      }).then(
-        (result) => ({ result, error: null }),
-        (error) => ({ result: null, error }),
-      );
-    }
-    return reviewTaskPromise;
-  };
+  // Review text scraping is unlinked from this pipeline; it lives on the
+  // `claude/review-scraper` branch. `rating` and `reviewCount` still come from
+  // the place header above.
   const photoResult = scrapePhotos
-    ? await extractGooglePhotos(
-      page,
-      canonicalUrl,
-      requestLog,
-      scrapeReviews ? startReviewTask : null,
-    )
+    ? await extractGooglePhotos(page, canonicalUrl, requestLog)
     : { photos: null, photoScrape: null };
   if (photoResult.photoScrape?.status === 'failed' && request.retryCount < maxRequestRetries) {
     const failedTabs = Object.entries(photoResult.photoScrape.tabs)
@@ -386,15 +365,6 @@ router.addHandler('DETAIL', async ({ page, request, pushData, log: requestLog })
   }
   if (photoResult.photoScrape) {
     photoResult.photoScrape.requestAttempts = request.retryCount + 1;
-  }
-  let reviewResult = { reviews: null, reviewScrape: null };
-  if (scrapeReviews) {
-    const reviewTask = await startReviewTask();
-    if (reviewTask.error) throw reviewTask.error;
-    reviewResult = reviewTask.result;
-  }
-  if (reviewResult.reviewScrape) {
-    reviewResult.reviewScrape.requestAttempts = request.retryCount + 1;
   }
 
   const { phone, website } = details;
@@ -435,8 +405,6 @@ router.addHandler('DETAIL', async ({ page, request, pushData, log: requestLog })
     about,
     photos: photoResult.photos,
     photoScrape: photoResult.photoScrape,
-    reviews: reviewResult.reviews,
-    reviewScrape: reviewResult.reviewScrape,
     googleMapsUrl: canonicalUrl,
     scrapedAt: new Date().toISOString(),
   };
@@ -478,8 +446,6 @@ router.addHandler('DETAIL', async ({ page, request, pushData, log: requestLog })
       menuScrapeStatus: record.menuScrape.status,
       photoCount: record.photos?.length ?? 0,
       photoScrapeStatus: record.photoScrape?.status ?? null,
-      scrapedReviewCount: record.reviews?.length ?? 0,
-      reviewScrapeStatus: record.reviewScrape?.status ?? null,
       openingHours: record.openingHours,
       peakHours: record.peakHours,
       popularTimesSummary: record.popularTimes ? {
@@ -517,10 +483,10 @@ const crawler = new PlaywrightCrawler({
   // Photo galleries are memory-heavy and this scraper uses one persistent Chrome
   // profile. Keep photo runs single-page so Chrome is less likely to crash and
   // leave the profile locked during a Crawlee browser relaunch.
-  maxConcurrency: (directPlaceUrls.length || scrapePhotos || scrapeReviews) ? 1 : 2,
+  maxConcurrency: (directPlaceUrls.length || scrapePhotos) ? 1 : 2,
   maxRequestsPerCrawl,
   maxRequestRetries,
-  requestHandlerTimeoutSecs: scrapePhotos || scrapeReviews ? 900 : 180,
+  requestHandlerTimeoutSecs: scrapePhotos ? 900 : 180,
   navigationTimeoutSecs: 45,
   preNavigationHooks: [async ({ page, request }) => {
     request.userData.startedAt = Date.now();
@@ -1579,28 +1545,70 @@ async function extractAbout(page) {
   });
 }
 
-async function extractGooglePhotos(page, canonicalUrl, requestLog, backgroundTask = null) {
+async function extractGooglePhotos(page, canonicalUrl, requestLog) {
   const totalStartedAt = Date.now();
   const photosById = new Map();
   const tabResultsByName = new Map();
   const photoDatesById = new Map();
-  let backgroundTaskPromise = null;
-  const startBackgroundTask = () => {
-    if (!backgroundTaskPromise && backgroundTask) backgroundTaskPromise = backgroundTask();
-  };
   const processingTabs = [...photoTabs].sort((left, right) => {
     const leftIsAll = normalizePhotoTabName(left) === 'all';
     const rightIsAll = normalizePhotoTabName(right) === 'all';
     return Number(rightIsAll) - Number(leftIsAll);
   });
 
+  // Phase 1: discover every tab in one loaded gallery. Switching tabs in place
+  // avoids reloading Google Maps for each tab. A tab that fails or comes back
+  // empty in the shared gallery gets the original full-reload attempt, so a
+  // tab is still only reported `none` after two empty attempts.
+  const discoveries = new Map();
+  let sharedGalleryReady = false;
+  try {
+    sharedGalleryReady = await loadGooglePhotoGallery(page, canonicalUrl);
+  } catch (error) {
+    if (fatalSafetyStop) throw error;
+    requestLog.warning(`Shared photo gallery did not load; using per-tab reloads: ${error.message}`);
+  }
   for (const tab of processingTabs) {
-    const tabStartedAt = Date.now();
-    const limit = photoLimitForTab(tab);
-    const scanLimit = Math.max(limit, photoScanLimit);
     const discoveryStartedAt = Date.now();
-    const tabResult = await collectGooglePhotoTab(page, canonicalUrl, tab, scanLimit);
-    const discoveryDurationMs = Date.now() - discoveryStartedAt;
+    const scanLimit = Math.max(photoLimitForTab(tab), photoScanLimit);
+    let tabResult = null;
+    let firstReloadAttempt = 1;
+    if (sharedGalleryReady) {
+      firstReloadAttempt = 2;
+      try {
+        const photos = await scanGooglePhotoTab(page, canonicalUrl, tab, scanLimit);
+        if (photos.length) {
+          tabResult = {
+            status: 'success', attempts: 1, photos, error: null, discoveryMode: 'shared-gallery',
+          };
+        }
+      } catch (error) {
+        if (fatalSafetyStop) throw error;
+        requestLog.warning(`Photo tab ${tab} failed in the shared gallery; reloading: ${error.message}`);
+      }
+    }
+    if (!tabResult) {
+      tabResult = {
+        ...await collectGooglePhotoTab(page, canonicalUrl, tab, scanLimit, firstReloadAttempt),
+        discoveryMode: 'reload',
+      };
+      if (fatalSafetyStop) throw new NonRetryableError(`SAFETY_STOP[${fatalSafetyStop.code}]`);
+      // A successful reload leaves a loaded gallery that later tabs can reuse.
+      sharedGalleryReady = tabResult.status === 'success';
+    }
+    discoveries.set(tab, { tabResult, discoveryDurationMs: Date.now() - discoveryStartedAt });
+  }
+
+  // Phase 2: upload dates. Release the main page first so the loaded gallery
+  // does not stay in memory while the separate date pages work.
+  const needsUploadDates = photoCaptureUploadDate && [...discoveries.values()]
+    .some(({ tabResult }) => tabResult.status === 'success');
+  if (needsUploadDates) await page.goto('about:blank').catch(() => {});
+
+  for (const tab of processingTabs) {
+    const { tabResult, discoveryDurationMs } = discoveries.get(tab);
+    const tabStartedAt = Date.now() - discoveryDurationMs;
+    const limit = photoLimitForTab(tab);
     let datedPhotos = tabResult.photos.map((photo) => ({
       ...photo,
       uploadDate: photoDatesById.get(photo.photoId) ?? null,
@@ -1626,7 +1634,6 @@ async function extractGooglePhotos(page, canonicalUrl, requestLog, backgroundTas
           canonicalUrl,
           tab,
           orderedPhotos,
-          backgroundTaskPromise ? null : startBackgroundTask,
         );
         for (const [photoId, uploadDate] of datesById) {
           if (!uploadDate) continue;
@@ -1643,9 +1650,6 @@ async function extractGooglePhotos(page, canonicalUrl, requestLog, backgroundTas
       } finally {
         dateDurationMs = Date.now() - dateStartedAt;
       }
-      // The background task uses the released main page while a short-lived
-      // upload-date page works. Wait before the next photo tab reuses main.
-      if (backgroundTaskPromise) await backgroundTaskPromise;
     }
 
     let selectedPhotos = datedPhotos
@@ -1697,6 +1701,7 @@ async function extractGooglePhotos(page, canonicalUrl, requestLog, backgroundTas
     tabResultsByName.set(tab, {
       status: tabResult.status,
       attempts: tabResult.attempts,
+      discoveryMode: tabResult.discoveryMode,
       requestedLimit: limit,
       discoveredPhotoCount: tabResult.photos.length,
       photoCount: selectedPhotos.length,
@@ -1838,9 +1843,11 @@ function photoLimitForTab(tab) {
   return photoTabLimits.get(normalized) ?? photoMaxPerPlace;
 }
 
-async function collectGooglePhotoTab(page, canonicalUrl, tab, scanLimit) {
+// Full-reload discovery. `firstAttempt` is 2 when a shared-gallery attempt
+// already ran, so a tab still gets exactly two attempts in total.
+async function collectGooglePhotoTab(page, canonicalUrl, tab, scanLimit, firstAttempt = 1) {
   let lastError = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  for (let attempt = firstAttempt; attempt <= 2; attempt += 1) {
     try {
       const photos = await collectGooglePhotoTabOnce(page, canonicalUrl, tab, scanLimit);
       if (photos.length) return { status: 'success', attempts: attempt, photos, error: null };
@@ -1861,6 +1868,13 @@ async function collectGooglePhotoTab(page, canonicalUrl, tab, scanLimit) {
 }
 
 async function collectGooglePhotoTabOnce(page, canonicalUrl, tab, scanLimit) {
+  if (!await loadGooglePhotoGallery(page, canonicalUrl)) return [];
+  return scanGooglePhotoTab(page, canonicalUrl, tab, scanLimit);
+}
+
+// Loads the place page and opens its photo gallery. Returns false when the
+// page has no photo gallery entry point.
+async function loadGooglePhotoGallery(page, canonicalUrl) {
   await page.goto(canonicalUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await acceptGoogleConsentIfShown(page);
   await enforceGoogleSafety(page, { url: canonicalUrl, userData: {} });
@@ -1869,8 +1883,15 @@ async function collectGooglePhotoTabOnce(page, canonicalUrl, tab, scanLimit) {
   if (/can't reach the internet|something went wrong|no internet/i.test(heading)) {
     throw new Error(`Google Maps error page: ${heading}`);
   }
-  if (!await openGooglePhotoGallery(page)) return [];
+  return openGooglePhotoGallery(page);
+}
+
+// Selects one tab in an already-open gallery and collects its photo cards.
+async function scanGooglePhotoTab(page, canonicalUrl, tab, scanLimit) {
   if (!await clickGooglePhotoTab(page, tab)) return [];
+  // Google can show a block or sign-in prompt at any point; check after each
+  // tab switch, not only after a page load.
+  await enforceGoogleSafety(page, { url: canonicalUrl, userData: {} });
   await page.locator('a.MIgS0d[data-photo-index]').first()
     .waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
 
@@ -1886,15 +1907,65 @@ async function collectGooglePhotoTabOnce(page, canonicalUrl, tab, scanLimit) {
     }
     stalledRounds = photosById.size === before ? stalledRounds + 1 : 0;
     if (photosById.size >= scanLimit) break;
+    const { loadedCount } = await readGoogleGalleryState(page);
     const scroll = await scrollGooglePhotoGallery(page);
     if (!scroll.found && stalledRounds >= 3) break;
     if (scroll.atBottom && stalledRounds >= 3) break;
-    await page.waitForTimeout(650);
+    // Continue as soon as more photo cards load. The previous fixed 650 ms
+    // pause remains the upper bound, so stall detection timing is unchanged.
+    await waitForGoogleGalleryReady(page, {
+      previousLoadedCount: loadedCount,
+      maxWaitMs: GALLERY_SCROLL_MAX_WAIT_MS,
+    });
   }
   return [...photosById.values()];
 }
 
-async function openGooglePhotoGallery(page) {
+async function readGoogleGalleryState(page) {
+  return page.evaluate(() => {
+    const ids = [...document.querySelectorAll('a.MIgS0d[data-photo-index]')]
+      .map((card) => [...card.querySelectorAll('[style*="googleusercontent"]')]
+        .map((element) => element.style.backgroundImage
+          .match(/googleusercontent\.com\/(?:p|gps-cs-s)\/([^=")']+)/)?.[1])
+        .find(Boolean))
+      .filter(Boolean);
+    return { firstPhotoId: ids[0] ?? null, loadedCount: ids.length };
+  }).catch(() => ({ firstPhotoId: null, loadedCount: 0 }));
+}
+
+// Resolves when gallery cards with real photo IDs are present and, when a
+// previous state is given, differ from it (new first photo or more cards).
+// Returns false after maxWaitMs; callers then continue exactly as they did
+// after the former fixed pause.
+async function waitForGoogleGalleryReady(page, {
+  previousFirstPhotoId = null,
+  previousLoadedCount = null,
+  selectedTab = null,
+  maxWaitMs,
+}) {
+  return page.waitForFunction(({ firstId, count, tab }) => {
+    if (tab && tab.isConnected && tab.getAttribute('aria-selected') === 'false') return false;
+    const ids = [...document.querySelectorAll('a.MIgS0d[data-photo-index]')]
+      .map((card) => [...card.querySelectorAll('[style*="googleusercontent"]')]
+        .map((element) => element.style.backgroundImage
+          .match(/googleusercontent\.com\/(?:p|gps-cs-s)\/([^=")']+)/)?.[1])
+        .find(Boolean))
+      .filter(Boolean);
+    if (!ids.length) return false;
+    if (firstId != null) return ids[0] !== firstId;
+    if (count != null) return ids.length > count;
+    return true;
+  }, {
+    firstId: previousFirstPhotoId,
+    count: previousLoadedCount,
+    tab: selectedTab,
+  }, { timeout: maxWaitMs, polling: 50 }).then(() => true).catch(() => false);
+}
+
+// `settle: true` keeps the original fixed pauses. The upload-date viewer needs
+// them: a live A/B test showed the viewer's Next control stops advancing after
+// about two photos when a photo is opened as soon as the cards appear.
+async function openGooglePhotoGallery(page, { settle = false } = {}) {
   const candidates = [
     page.getByRole('tab', { name: /^photos?\b/i }).first(),
     page.locator('button[aria-label^="Photo of" i]').first(),
@@ -1903,13 +1974,14 @@ async function openGooglePhotoGallery(page) {
   for (const candidate of candidates) {
     if (!await candidate.isVisible().catch(() => false)) continue;
     await candidate.click();
-    await page.waitForTimeout(1_500);
+    if (settle) await page.waitForTimeout(GALLERY_OPEN_MAX_WAIT_MS);
+    else await waitForGoogleGalleryReady(page, { maxWaitMs: GALLERY_OPEN_MAX_WAIT_MS });
     return true;
   }
   return false;
 }
 
-async function clickGooglePhotoTab(page, tab) {
+async function clickGooglePhotoTab(page, tab, { settle = false } = {}) {
   const normalized = normalizePhotoTabName(tab);
   const labelPattern = normalized === 'food & drink'
     ? 'food\\s*(?:&|and)\\s*drink'
@@ -1923,8 +1995,26 @@ async function clickGooglePhotoTab(page, tab) {
   for (const candidate of candidates) {
     const first = candidate.first();
     if (!await first.isVisible().catch(() => false)) continue;
+    if (settle) {
+      await first.click();
+      await page.waitForTimeout(GALLERY_TAB_MAX_WAIT_MS);
+      return true;
+    }
+    const previous = await readGoogleGalleryState(page);
+    // Always click, even when the tab is already selected, so discovery sees
+    // the same gallery state (and data-photo-index numbering) as the
+    // upload-date viewer, which steps through photos by that index.
+    const tabHandle = await first.elementHandle().catch(() => null);
     await first.click();
-    await page.waitForTimeout(1_500);
+    // Google clears the old tab's cards on click and renders the new tab's
+    // cards a few hundred milliseconds later. Wait for a different first
+    // photo, capped at the former fixed 1.5 s pause.
+    await waitForGoogleGalleryReady(page, {
+      previousFirstPhotoId: previous.firstPhotoId,
+      selectedTab: tabHandle,
+      maxWaitMs: GALLERY_TAB_MAX_WAIT_MS,
+    });
+    await tabHandle?.dispose().catch(() => {});
     return true;
   }
   return false;
@@ -1986,13 +2076,12 @@ async function collectGooglePhotoDates(
   canonicalUrl,
   tab,
   orderedPhotos,
-  onPageReleased = null,
 ) {
+  // `page` is used only for its browser context; the caller releases the main
+  // page beforehand.
   if (!orderedPhotos.length) return new Map();
   const dates = new Map();
   const browserContext = page.context();
-  await page.goto('about:blank').catch(() => {});
-  onPageReleased?.();
   const batches = [];
   for (let batchStart = 0; batchStart < orderedPhotos.length; batchStart += photoDateBatchSize) {
     batches.push({
@@ -2066,10 +2155,10 @@ async function openGooglePhotoDateViewer(page, canonicalUrl, tab, photo) {
   await acceptGoogleConsentIfShown(page);
   await enforceGoogleSafety(page, { url: canonicalUrl, userData: {} });
   await page.locator('h1').first().waitFor({ state: 'visible', timeout: 20_000 });
-  if (!await openGooglePhotoGallery(page)) {
+  if (!await openGooglePhotoGallery(page, { settle: true })) {
     throw new Error('The Google Maps photo gallery did not open for upload-date capture.');
   }
-  const tabReady = await clickGooglePhotoTab(page, tab);
+  const tabReady = await clickGooglePhotoTab(page, tab, { settle: true });
   if (!tabReady) throw new Error(`The ${tab} photo tab did not open for upload-date capture.`);
   await page.locator('a.MIgS0d[data-photo-index]').first()
     .waitFor({ state: 'visible', timeout: 10_000 });
@@ -2186,7 +2275,8 @@ async function resetGooglePhotoGallery(page) {
       scroller = scroller.parentElement;
     }
   }).catch(() => {});
-  await page.waitForTimeout(500);
+  // Only the upload-date viewer resets the gallery; keep its original pause.
+  await page.waitForTimeout(GALLERY_RESET_MAX_WAIT_MS);
 }
 
 

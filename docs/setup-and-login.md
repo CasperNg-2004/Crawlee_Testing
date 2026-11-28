@@ -26,12 +26,22 @@ Copy-Item .env.example .env
 npm run setup:paddleocr
 ```
 
-Skip `Copy-Item` if a configured `.env` already exists. PaddleOCR is installed
-inside `.venv-paddleocr` and does not modify the Node.js dependency set.
+Skip `Copy-Item` if a configured `.env` already exists. PaddleOCR and RapidOCR
+are installed inside `.venv-paddleocr` and do not modify the Node.js dependency
+set. RapidOCR is installed with `--no-deps` so it reuses PaddleOCR's
+`opencv-contrib-python`; `pip check` therefore reports that rapidocr wants
+`opencv-python-headless`. That warning is expected.
 
-The first photo-analysis run downloads the CLIP model and official PaddleOCR
-models. Later runs reuse the Hugging Face, PaddleOCR, and optional Tesseract
-caches.
+To add RapidOCR to an existing `.venv-paddleocr` without rebuilding it:
+
+```powershell
+.venv-paddleocrScriptspython.exe -m pip install onnxruntime==1.32.0 omegaconf==2.4.0
+.venv-paddleocrScriptspython.exe -m pip install --no-deps rapidocr==3.10.0
+```
+
+The first photo-analysis run downloads the CLIP model and the OCR models (RapidOCR
+from modelscope.cn, PaddleOCR from its official source). Later runs reuse the
+cached models.
 
 ## Sign in to Google Maps
 
@@ -58,15 +68,16 @@ must not run simultaneously because only one process can hold the profile lock.
 | Crawlee | Request queues, retries, browser lifecycle, and crawl statistics. |
 | Playwright and Chrome | Control Google Maps and extract its dynamic UI. |
 | Hugging Face Transformers.js | Load and run `Xenova/clip-vit-base-patch32`. |
-| PaddlePaddle and PaddleOCR | Detect and recognize positioned menu text locally. |
+| RapidOCR and ONNX Runtime | Default local OCR: PP-OCRv6 models, several times faster on CPU. |
+| PaddlePaddle and PaddleOCR | Alternative local OCR engine with the same PP-OCRv6 models. |
 | Sharp | Decode, resize, sharpen, and annotate images. |
 | ExcelJS | Produce scraper workbooks and `menu-check.xlsx`. |
 | Python `SequenceMatcher` | Deterministic fuzzy name validation; it does not assign prices. |
 | Local browser tools | Manual photo labels, OCR corrections, and unresolved-price review. |
-| Tesseract.js | Historical fallback; PaddleOCR is the current default. |
+| Tesseract.js | Historical fallback; RapidOCR is the current default. |
 
-Google Maps supplies the business data and photos. Hugging Face and PaddleOCR
-are contacted for the first model download. The project does not use OpenAI,
+Google Maps supplies the business data and photos. Hugging Face, modelscope.cn
+(RapidOCR), and PaddleOCR are contacted for the first model download. The project does not use OpenAI,
 Claude, Gemini, Google Places API, a paid OCR API, cloud storage, or an external
 database.
 

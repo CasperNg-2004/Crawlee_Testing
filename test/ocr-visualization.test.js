@@ -11,9 +11,9 @@ import {
 
 test('creates a safe deterministic OCR visualization filename', () => {
   const first = ocrVisualizationFileName('photo/id:123');
-  assert.match(first, /^photo_id_123-[a-f0-9]{12}-ocr\.jpg$/);
+  assert.match(first, /^photo_id_123-[a-f0-9]{12}-ocr-v2\.jpg$/);
   assert.equal(first, ocrVisualizationFileName('photo/id:123'));
-  assert.ok(ocrVisualizationFileName('x'.repeat(500)).length <= 69);
+  assert.ok(ocrVisualizationFileName('x'.repeat(500)).length <= 72);
 });
 
 test('marks price lines differently in the OCR overlay', () => {
@@ -27,6 +27,27 @@ test('marks price lines differently in the OCR overlay', () => {
   });
   assert.match(svg, />P1<\/text>/);
   assert.match(svg, /#ffb000/);
+});
+
+test('draws on the rotated page when OCR rotated the photo', async () => {
+  const directory = await mkdtemp(join(process.cwd(), 'test', 'ocr-visualization-'));
+  try {
+    const input = await sharp({
+      create: { width: 160, height: 90, channels: 3, background: '#ffffff' },
+    }).png().toBuffer();
+    const outputPath = join(directory, 'rotated.jpg');
+    const result = await createOcrVisualization({
+      imageBuffer: input,
+      lines: [{ text: 'Latte', confidence: 0.98, box: [10, 100, 60, 130] }],
+      priceCandidates: [],
+      outputPath,
+      pageRotation: 90,
+    });
+    assert.deepEqual([result.width, result.height], [90, 160]);
+    assert.equal(result.lineCount, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('writes a viewable annotated JPEG', async () => {

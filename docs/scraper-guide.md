@@ -44,9 +44,6 @@ PHOTO_DATE_BATCH_SIZE=10
 PHOTO_DATE_CONCURRENCY=1
 PHOTO_DATE_WAIT_MS=300
 PHOTO_PROBE_CONCURRENCY=2
-SCRAPE_REVIEWS=true
-REVIEW_MAX_PER_PLACE=50
-REVIEW_SORT=newest
 ```
 
 Do not raise `PHOTO_DATE_CONCURRENCY` above 1 on the validated laptop. Two date
@@ -92,11 +89,11 @@ batches.
 - Popular Times, daily peaks, overall peak, and quiet periods
 - About attributes
 - Five photo tabs with IDs, URLs, tabs, upload dates, and dimensions
-- Up to 50 newest privacy-limited reviews
 - Malaysia brand-size values only when a verified catalog entry exists
 
-Phone and website remain under `contact`; address is top-level. Reviewer identity
-and owner responses are intentionally excluded.
+Phone and website remain under `contact`; address is top-level. Review text is
+not collected: the review scraper is unlinked from this pipeline and kept on
+the `claude/review-scraper` branch. `rating` and `reviewCount` are still saved.
 
 ## Typed-menu rules
 
@@ -109,7 +106,7 @@ and owner responses are intentionally excluded.
 
 ## Status meanings
 
-Menu, photos, and reviews use:
+Menu and photos use:
 
 - `success`: the UI loaded and valid data was collected.
 - `none`: the UI loaded and absence was confirmed.
@@ -127,7 +124,6 @@ items also trigger a stop. Failed runs exit non-zero and print `RUN_SUMMARY`.
 | Limits | `MAX_PLACES`, `MAX_CANDIDATES_PER_AREA` |
 | Search/menu | `SCROLL_WAIT_MS`, `MENU_MAX_ATTEMPTS`, `MENU_SCROLL_MAX_ROUNDS` |
 | Photos | `PHOTO_TABS`, per-tab limits, `PHOTO_CAPTURE_UPLOAD_DATE` |
-| Reviews | `SCRAPE_REVIEWS`, `REVIEW_MAX_PER_PLACE`, `REVIEW_SORT` |
 | Browser | `HEADLESS`, `CHROME_PROFILE_DIR`, `REQUIRE_GOOGLE_SIGN_IN` |
 | Safe mode | `SAFE_BATCH_SIZE`, `SAFE_RESTART_DELAY_MS` |
 | Output | `OUTPUT_ROOT`, `CRAWLEE_STORAGE_DIR` |

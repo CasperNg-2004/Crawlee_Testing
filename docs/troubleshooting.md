@@ -95,8 +95,8 @@ or alias. Never infer outlet counts from search-result counts.
 
 ## Observed runtime
 
-Runtime depends on Google latency, photos, upload dates, reviews, and OCR. The
-current 20-place output recorded:
+Runtime depends on Google latency, photos, upload dates, and OCR. The
+20-place output below was recorded while review text was still collected:
 
 - Main safe scraper: about 1 hour 27 minutes
 - 600-photo classification and PaddleOCR: about 1 hour 6 minutes

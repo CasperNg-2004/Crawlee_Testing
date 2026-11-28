@@ -7,7 +7,7 @@ guides in pipeline order.
 | Guide | Use it for |
 | --- | --- |
 | [Setup and Google login](setup-and-login.md) | Requirements, installation, technologies, PaddleOCR setup, and the dedicated Google profile. |
-| [Scraper guide](scraper-guide.md) | Inputs, `.env` configuration, safe runs, one-place runs, safety stops, menus, photos, and reviews. |
+| [Scraper guide](scraper-guide.md) | Inputs, `.env` configuration, safe runs, one-place runs, safety stops, menus, and photos. |
 | [Photo classification](photo-classification.md) | CLIP classification, manual category labels, OCR-review website, evaluation, and annotated images. |
 | [PaddleOCR and menu parsing](paddleocr-and-menu-parsing.md) | OCR records, standalone OCR, structured menu parsing, unpaired-line review, and ground truth. |
 | [Menu matching](menu-matching.md) | Typed-versus-photo matching, status meanings, metrics, and creation of `menu-check.xlsx`. |

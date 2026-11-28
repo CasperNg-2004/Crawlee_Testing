@@ -60,8 +60,6 @@ query
 about
 photos
 photoScrape
-reviews
-reviewScrape
 googleMapsUrl
 scrapedAt
 ```
@@ -126,9 +124,11 @@ payments. Missing groups are not inferred.
 
 ## Reviews
 
-Main reviews default to 50 newest entries. Reviewer names, profile information,
-and owner responses are excluded. `reviewScrape` records status, attempts,
-target count, sort result, validation flags, and errors.
+Each place keeps its star `rating` and `reviewCount` from the place header.
+Review text (`reviews` and `reviewScrape`) is not collected: the review scraper
+is unlinked from this pipeline and kept on the `claude/review-scraper` branch.
+Outputs from earlier runs may still contain those fields, and the Excel
+workbook's Reviews sheet and Review status column are empty for new runs.
 
 ## Malaysia brand size
 

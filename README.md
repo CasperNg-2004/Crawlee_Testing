@@ -23,7 +23,7 @@ Detailed instructions now live in the [`docs/`](docs/README.md) folder:
 | --- | --- |
 | [Documentation index](docs/README.md) | Pipeline diagram and command order. |
 | [Setup and Google login](docs/setup-and-login.md) | Requirements, installation, technologies, and dedicated profile. |
-| [Scraper guide](docs/scraper-guide.md) | Inputs, `.env`, safe runs, menus, photos, reviews, and safety stops. |
+| [Scraper guide](docs/scraper-guide.md) | Inputs, `.env`, safe runs, menus, photos, and safety stops. |
 | [Photo classification](docs/photo-classification.md) | CLIP, manual labels, evaluation, and OCR-box images. |
 | [PaddleOCR and menu parsing](docs/paddleocr-and-menu-parsing.md) | OCR output, structured parsing, unpaired prices, and ground truth. |
 | [Menu matching](docs/menu-matching.md) | Matching rules, statuses, metrics, and `menu-check.xlsx`. |
@@ -104,7 +104,8 @@ production batch.
   and currency
 - Business details, weekly hours, Popular Times, peaks, and About attributes
 - Five photo tabs with photo IDs, full-size URLs, dates, dimensions, and statuses
-- Up to 50 newest privacy-limited reviews
+- Star rating and review count (review text is kept on the
+  `claude/review-scraper` branch)
 - Malaysia brand-size lookup from a verified catalog
 - CLIP photo classification and manual ground-truth labelling
 - PaddleOCR text, polygons, prices, timing, and annotated OCR images
@@ -126,7 +127,6 @@ production batch.
 - Photos keep IDs, full-size URLs, matching tabs, upload dates, width, and height;
   videos are skipped.
 - Phone and website remain under `contact`; address stays top-level.
-- Reviewer identity and owner responses are excluded.
 - Failed runs exit non-zero and print `RUN_SUMMARY`.
 
 ## Common commands
@@ -138,7 +138,7 @@ production batch.
 | `npm run resume:safe` | Resume the same preserved queue. |
 | `npm run scrape:one -- "ChIJ..."` | Scrape one direct place. |
 | `npm run start:visible` | Run a visible-browser diagnostic. |
-| `npm run analyze:photos` | Classify photos and run PaddleOCR. |
+| `npm run analyze:photos` | Classify photos and run OCR (RapidOCR by default). |
 | `npm run analyze:photos:resume` | Resume photo-analysis checkpoints. |
 | `npm run label:photos` | Label photo categories in a local browser. |
 | `npm run label:ocr` | Correct OCR text and measure character accuracy. |
@@ -175,7 +175,8 @@ src/
   safe-run.js                 Restartable batch runner
   analyze-photos.js           CLIP and integrated OCR pipeline
   label-photos.js             Category and OCR browser reviewer
-  ocr-visualization.js        Annotated PaddleOCR images
+  ocr-visualization.js        Annotated OCR images
+  rapidocr-menu.py            RapidOCR worker (default OCR engine)
   paddleocr-menu.py           PaddleOCR worker and standalone runner
   parse-menu-ocr.py           Structured photo-menu parser
   label-menu-ocr-unpaired.js  Unresolved-price reviewer

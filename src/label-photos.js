@@ -28,6 +28,7 @@ import {
   outputRunForFile,
 } from './output-paths.js';
 import { createOcrVisualization, ocrVisualizationFileName } from './ocr-visualization.js';
+import { makeResizedGoogleImageUrl } from './photo-utils.js';
 
 const CATEGORIES = ['menu', 'food', 'interior', 'unknown'];
 const host = '127.0.0.1';
@@ -87,11 +88,13 @@ const server = createServer(async (request, response) => {
       }
       const visualizationPath = join(ocrVisualizationDir, ocrVisualizationFileName(photoId));
       if (!await fileExists(visualizationPath)) {
-        const imageBuffer = await downloadForVisualization(record.imageUrl);
+        // OCR boxes are measured on the OCR-size copy, so draw on that copy.
+        const imageBuffer = await downloadForVisualization(record.ocrImageUrl || record.imageUrl);
         await createOcrVisualization({
           imageBuffer,
           lines: record.ocrLines,
           priceCandidates: record.ocrPriceCandidates,
+          pageRotation: record.ocrPageRotation,
           outputPath: visualizationPath,
         });
       }
@@ -179,7 +182,7 @@ function buildState() {
     ocrReviewed: ocrEvaluation.labelledImages,
     ocrMeanCharacterAccuracy: ocrEvaluation.meanCharacterAccuracy,
     records: records.map((record) => {
-      const { ocrLines, ocrPriceCandidates, ...browserRecord } = record;
+      const { ocrLines, ocrPriceCandidates, ocrImageUrl, ...browserRecord } = record;
       return {
         ...browserRecord,
         actualCategory: labels.get(record.photoId)?.actualCategory || null,
@@ -234,6 +237,7 @@ function levenshteinDistance(left, right) {
 
 function flattenPhotoRecords(value) {
   const flattened = [];
+  const ocrImageSize = Number(value.settings?.ocrImageSize) || 1800;
   for (const restaurant of value.restaurants || []) {
     for (const [index, image] of (restaurant.images || []).entries()) {
       const imageUrl = image.analysisImageUrl || image.originalFullSizeImageUrl || null;
@@ -273,6 +277,8 @@ function flattenPhotoRecords(value) {
         ocrPriceCandidates: Array.isArray(image.ocr?.priceCandidates)
           ? image.ocr.priceCandidates
           : [],
+        ocrPageRotation: numberOrNull(image.ocr?.pageRotation) || 0,
+        ocrImageUrl: makeResizedGoogleImageUrl(image.originalFullSizeImageUrl || imageUrl, ocrImageSize),
         ocrVisualizationUrl: Array.isArray(image.ocr?.lines) && image.ocr.lines.length
           ? `/api/ocr-visualization/${encodeURIComponent(image.photoId)}`
           : null,

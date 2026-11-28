@@ -76,3 +76,16 @@ export function photoDateRank(uploadDate, now = Date.now()) {
   }[relative[2]];
   return now - amount * unitMs;
 }
+
+// Ask Google's image server for a copy whose longest side is `size` pixels.
+// Non-Google URLs are returned unchanged.
+export function makeResizedGoogleImageUrl(value, size) {
+  try {
+    const url = new URL(value);
+    if (/googleusercontent\.com$/i.test(url.hostname)) {
+      url.pathname = url.pathname.replace(/=[^/=]+$/, `=s${size}`);
+      return url.toString();
+    }
+  } catch {}
+  return value;
+}

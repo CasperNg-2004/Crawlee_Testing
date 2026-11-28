@@ -12,7 +12,10 @@ export function ocrVisualizationFileName(photoId) {
     // Keep the complete Windows output path comfortably below legacy MAX_PATH.
     .slice(0, 48) || 'unknown-photo';
   const digest = createHash('sha256').update(rawId).digest('hex').slice(0, 12);
-  return `${safeId}-${digest}-ocr.jpg`;
+  // "v2": earlier overlays were drawn on the 1280 px classification copy while
+  // OCR boxes are measured on the 1800 px OCR copy, so old files are misplaced
+  // and must not be reused.
+  return `${safeId}-${digest}-ocr-v2.jpg`;
 }
 
 export async function createOcrVisualization({
@@ -20,11 +23,18 @@ export async function createOcrVisualization({
   lines,
   priceCandidates = [],
   outputPath,
+  pageRotation = 0,
 }) {
   if (!Buffer.isBuffer(imageBuffer) || !imageBuffer.length) {
     throw new Error('OCR visualization requires a non-empty image buffer.');
   }
-  const metadata = await sharp(imageBuffer, { failOn: 'warning' }).metadata();
+  // When OCR read a rotated page, its boxes are in that rotated frame, so draw
+  // them on the photo turned by the same clockwise angle.
+  const rotation = [90, 180, 270].includes(Number(pageRotation)) ? Number(pageRotation) : 0;
+  const pageBuffer = rotation
+    ? await sharp(imageBuffer, { failOn: 'warning' }).rotate(rotation).toBuffer()
+    : imageBuffer;
+  const metadata = await sharp(pageBuffer, { failOn: 'warning' }).metadata();
   const width = Number(metadata.width);
   const height = Number(metadata.height);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -51,7 +61,7 @@ export async function createOcrVisualization({
   });
 
   await mkdir(dirname(outputPath), { recursive: true });
-  await sharp(imageBuffer, { failOn: 'warning' })
+  await sharp(pageBuffer, { failOn: 'warning' })
     .composite([{ input: Buffer.from(svg) }])
     .jpeg({ quality: 88, mozjpeg: true })
     .toFile(outputPath);

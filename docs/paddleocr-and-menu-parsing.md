@@ -4,13 +4,52 @@
 
 ## Integrated OCR output
 
-`npm run analyze:photos` starts one reusable PaddleOCR worker and stores OCR data
+`npm run analyze:photos` starts one reusable OCR worker and stores OCR data
 inside each automatically detected menu photo in `photo-analysis.json`.
+
+## OCR engines
+
+`PHOTO_ANALYSIS_OCR_ENGINE` chooses the worker:
+
+| Value | Engine | Use it for |
+| --- | --- | --- |
+| `rapidocr` (default) | RapidOCR 3.10 on ONNX Runtime, PP-OCRv6 models | Normal runs. |
+| `paddleocr` | PaddleOCR 3.7 on PaddlePaddle, PP-OCRv6 models | Comparison and reproducing older runs. |
+| `tesseract` | Tesseract.js | Old Tesseract checkpoints only. |
+
+RapidOCR and PaddleOCR run the same PP-OCRv6 detection and recognition models
+and share `PHOTO_ANALYSIS_PADDLE_MODEL_SIZE` and
+`PHOTO_ANALYSIS_PADDLE_CPU_THREADS`. Both write the same OCR record shape, so
+parsing and matching treat them identically.
+
+Measured on this laptop (i5-11400H, 4 OCR threads), same photos, same parser
+and matcher:
+
+| Photo set | PaddleOCR | RapidOCR | Google dishes found on a photo | Price agreement |
+| --- | --- | --- | --- | --- |
+| Running#1, 130 hand-labelled menus | 2,456 s | 434 s | 331 → 333 | 53.7% → 53.4% |
+| Running#2, 219 predicted menus | 1,839 s | 766 s | 485 → 491 | 67.1% → 66.8% |
+
+The speed-up is largest on dense real menus and smaller on photos with little
+text. The two engines are not character-identical; an occasional dish is found
+by one and missed by the other.
+
+PaddleOCR checks whole-page orientation itself. RapidOCR has no such step, so
+`src/rapidocr-menu.py` adds one: when most text boxes are taller than wide (a
+sideways page) or mean line confidence is below 0.93, it also reads the page at
+90, 180, and 270 degrees and keeps the rotation with the most confident lines,
+minus lines the text-line classifier had to flip. The record's `pageRotation`
+is the clockwise rotation applied, and line boxes use that rotated page's
+coordinates. The OCR review overlay rotates the photo to match.
+
+The OCR result cache key includes the engine, so switching engines never reuses
+the other engine's text. A resumed run must keep its checkpoint's engine.
 
 An OCR record contains:
 
 - `status`: `success`, `none`, or `failed`
 - engine and model size
+- `pageRotation` (RapidOCR only): clockwise degrees applied before reading
 - extracted text and mean confidence
 - ordered text lines with bounding boxes and polygons
 - conservative price candidates and source line indexes
