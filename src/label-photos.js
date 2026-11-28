@@ -33,10 +33,6 @@ import { makeResizedGoogleImageUrl } from './photo-utils.js';
 const CATEGORIES = ['menu', 'food', 'interior', 'unknown'];
 const host = '127.0.0.1';
 const port = positiveInteger(process.env.PHOTO_LABEL_PORT, 3789);
-const labelMode = (process.env.PHOTO_LABEL_MODE?.trim() || 'classification').toLowerCase();
-if (!['classification', 'ocr'].includes(labelMode)) {
-  throw new Error('PHOTO_LABEL_MODE must be "classification" or "ocr".');
-}
 const outputRoot = resolve(process.env.OUTPUT_ROOT?.trim() || 'output');
 const legacyOutputRoot = resolve(
   process.env.PHOTO_ANALYSIS_OUTPUT_DIR?.trim() || 'output/photo-classification',
@@ -125,14 +121,14 @@ const server = createServer(async (request, response) => {
         predictedCategory: record.predictedCategory,
         confidence: record.confidence,
         actualCategory,
-        expectedOcrText: cleanText(body.expectedOcrText) || '',
+        // Corrected OCR text is no longer edited here; keep any saved by older runs.
+        expectedOcrText: labels.get(photoId)?.expectedOcrText || '',
       });
       await queueSave();
       return sendJson(response, 200, {
         ok: true,
         labelled: labels.size,
         total: records.length,
-        ocrEvaluation: ocrEvaluationSummary(),
       });
     }
     if (request.method === 'DELETE' && url.pathname.startsWith('/api/label/')) {
@@ -153,7 +149,7 @@ export { server };
 
 server.listen(port, host, () => {
   const url = `http://${host}:${port}`;
-  console.log(`${labelMode === 'ocr' ? 'OCR accuracy reviewer' : 'Photo labeller'} ready: ${url}`);
+  console.log(`Photo labeller ready: ${url}`);
   console.log(`Input: ${inputPath}`);
   console.log(`Photos: ${records.length}; already labelled: ${labels.size}`);
   console.log(`Autosave: ${labelsPath}`);
@@ -170,69 +166,20 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 function buildState() {
-  const ocrEvaluation = ocrEvaluationSummary();
   return {
-    mode: labelMode,
     inputFile: basename(inputPath),
     labelsFile: basename(labelsPath),
     categories: CATEGORIES,
     total: records.length,
     labelled: labels.size,
-    ocrEligible: ocrEvaluation.eligibleImages,
-    ocrReviewed: ocrEvaluation.labelledImages,
-    ocrMeanCharacterAccuracy: ocrEvaluation.meanCharacterAccuracy,
     records: records.map((record) => {
       const { ocrLines, ocrPriceCandidates, ocrImageUrl, ...browserRecord } = record;
       return {
         ...browserRecord,
         actualCategory: labels.get(record.photoId)?.actualCategory || null,
-        expectedOcrText: labels.get(record.photoId)?.expectedOcrText || '',
       };
     }),
   };
-}
-
-function ocrEvaluationSummary() {
-  const eligible = records.filter((record) =>
-    labels.get(record.photoId)?.actualCategory === 'menu' && record.ocrText);
-  const reviewed = eligible.filter((record) => labels.get(record.photoId)?.expectedOcrText);
-  const accuracies = reviewed.map((record) => {
-    const expected = normalizeEvaluationText(labels.get(record.photoId).expectedOcrText);
-    const actual = normalizeEvaluationText(record.ocrText);
-    if (!expected && !actual) return 1;
-    return 1 - (levenshteinDistance(expected, actual) / Math.max(expected.length, actual.length));
-  });
-  return {
-    eligibleImages: eligible.length,
-    labelledImages: reviewed.length,
-    meanCharacterAccuracy: accuracies.length
-      ? accuracies.reduce((sum, value) => sum + value, 0) / accuracies.length
-      : null,
-  };
-}
-
-function normalizeEvaluationText(value) {
-  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-function levenshteinDistance(left, right) {
-  if (!left.length) return right.length;
-  if (!right.length) return left.length;
-  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
-    const current = [leftIndex];
-    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
-      const substitution = previous[rightIndex - 1]
-        + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1);
-      current[rightIndex] = Math.min(
-        previous[rightIndex] + 1,
-        current[rightIndex - 1] + 1,
-        substitution,
-      );
-    }
-    previous.splice(0, previous.length, ...current);
-  }
-  return previous[right.length];
 }
 
 function flattenPhotoRecords(value) {
@@ -365,10 +312,6 @@ async function findLatestCompletedAnalysis(root) {
   return findLatestOutputFile(root, ['json/photo-analysis.json', 'photo-analysis.json']);
 }
 
-function cleanText(value) {
-  return String(value || '').replace(/\r/g, '').trim();
-}
-
 const HTML = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -379,7 +322,7 @@ const HTML = String.raw`<!doctype html>
     :root { color-scheme: dark; --bg:#0b1220; --panel:#121c2f; --line:#28364f; --text:#eef4ff; --muted:#9cb0cc; --accent:#4ea8ff; }
     * { box-sizing:border-box; }
     body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:14px/1.4 Arial,sans-serif; }
-    button,select,input,textarea { font:inherit; }
+    button,select,input { font:inherit; }
     header { position:sticky; top:0; z-index:5; display:grid; grid-template-columns:minmax(260px,1fr) auto; gap:16px; padding:12px 18px; background:#0d1728f2; border-bottom:1px solid var(--line); backdrop-filter:blur(8px); }
     h1 { margin:0 0 2px; font-size:18px; }
     .muted { color:var(--muted); }
@@ -412,7 +355,6 @@ const HTML = String.raw`<!doctype html>
     .label { padding:13px 8px; font-weight:bold; font-size:15px; }
     .label.selected { outline:3px solid white; outline-offset:1px; }
     .menu { background:#175cd3; }.food { background:#b54708; }.interior { background:#027a48; }.unknown { background:#475467; }
-    textarea { width:100%; min-height:120px; resize:vertical; padding:9px; color:var(--text); background:#0c1626; border:1px solid #34435d; border-radius:8px; }
     .ocr-head { display:flex; justify-content:space-between; align-items:center; margin-top:10px; }
     .ocr-source { max-height:150px; overflow:auto; white-space:pre-wrap; padding:9px; background:#09111e; border:1px solid var(--line); border-radius:8px; color:#c9d7ec; }
     .status { min-height:22px; margin-top:8px; color:#65d6a8; }
@@ -434,9 +376,6 @@ const HTML = String.raw`<!doctype html>
           <option value="low">Low confidence</option>
           <option value="menu">Predicted menu</option>
           <option value="disagreement">Label disagreements</option>
-          <option value="ocr-unreviewed">OCR awaiting correction</option>
-          <option value="ocr-all">All menu photos with OCR</option>
-          <option value="ocr-reviewed">OCR corrections completed</option>
         </select>
         <input id="search" type="search" placeholder="Filter restaurant name">
         <span id="filteredCount" class="muted"></span>
@@ -470,13 +409,10 @@ const HTML = String.raw`<!doctype html>
         <button class="label interior" data-category="interior">3 · Interior</button>
         <button class="label unknown" data-category="unknown">4 · Unknown</button>
       </div>
-      <div class="ocr-head"><strong>Expected menu text (optional)</strong><span id="ocrMeta" class="muted"></span></div>
-      <textarea id="expectedOcr" placeholder="Correct the OCR here only if you want OCR character accuracy."></textarea>
-      <div class="ocr-head"><span class="muted">Extracted OCR text</span><button id="copyOcr">Copy to expected</button></div>
+      <div class="ocr-head"><strong>Extracted OCR text</strong><span id="ocrMeta" class="muted"></span></div>
       <div id="ocrText" class="ocr-source">No OCR text</div>
       <div id="status" class="status"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        <button id="saveText">Save category and OCR text</button>
         <button id="clearLabel">Clear label</button>
         <a id="fullSize" class="link-button" target="_blank" rel="noreferrer">Open full size</a>
         <a id="ocrImage" class="link-button" target="_blank" rel="noreferrer">Open OCR boxes</a>
@@ -486,8 +422,8 @@ const HTML = String.raw`<!doctype html>
     </aside>
   </main>
   <script>
-    const state = { all: [], filtered: [], index: 0, total: 0, labelled: 0, mode: 'classification', imageView: 'original', ocrEligible: 0, ocrReviewed: 0, ocrMeanCharacterAccuracy: null, saving: false };
-    const elements = Object.fromEntries(['pageTitle','fileInfo','progressText','progressBar','filter','search','filteredCount','loading','photo','imageError','showOriginal','showOcr','previous','skip','next','position','restaurant','meta','chips','prediction','scores','categoryPrompt','categoryButtons','expectedOcr','ocrMeta','ocrText','status','saveText','clearLabel','fullSize','ocrImage','copyOcr','shortcuts'].map(id => [id, document.getElementById(id)]));
+    const state = { all: [], filtered: [], index: 0, total: 0, labelled: 0, imageView: 'original', saving: false };
+    const elements = Object.fromEntries(['pageTitle','fileInfo','progressText','progressBar','filter','search','filteredCount','loading','photo','imageError','showOriginal','showOcr','previous','skip','next','position','restaurant','meta','chips','prediction','scores','ocrMeta','ocrText','status','clearLabel','fullSize','ocrImage'].map(id => [id, document.getElementById(id)]));
 
     init().catch(error => setStatus(error.message, true));
 
@@ -498,20 +434,6 @@ const HTML = String.raw`<!doctype html>
       state.all = data.records;
       state.total = data.total;
       state.labelled = data.labelled;
-      state.mode = data.mode;
-      state.ocrEligible = data.ocrEligible;
-      state.ocrReviewed = data.ocrReviewed;
-      state.ocrMeanCharacterAccuracy = data.ocrMeanCharacterAccuracy;
-      if (state.mode === 'ocr') {
-        state.imageView = 'ocr';
-        elements.pageTitle.textContent = 'OCR character accuracy reviewer';
-        elements.filter.value = 'ocr-unreviewed';
-        elements.categoryPrompt.style.display = 'none';
-        elements.categoryButtons.style.display = 'none';
-        elements.clearLabel.style.display = 'none';
-        elements.saveText.textContent = 'Save corrected OCR text';
-        elements.shortcuts.textContent = 'Correct the extracted text exactly as shown in the photo, save, then use ← and → to navigate. S skips the current photo.';
-      }
       elements.fileInfo.textContent = data.inputFile + ' · autosaves to ' + data.labelsFile;
       updateProgress();
       applyFilter(true);
@@ -526,15 +448,10 @@ const HTML = String.raw`<!doctype html>
         if (filter === 'low') return record.confidenceLevel === 'low';
         if (filter === 'menu') return record.predictedCategory === 'menu';
         if (filter === 'disagreement') return record.actualCategory && record.actualCategory !== record.predictedCategory;
-        if (filter === 'ocr-unreviewed') return record.actualCategory === 'menu' && record.ocrText && !record.expectedOcrText;
-        if (filter === 'ocr-all') return record.actualCategory === 'menu' && record.ocrText;
-        if (filter === 'ocr-reviewed') return record.actualCategory === 'menu' && record.ocrText && record.expectedOcrText;
         return true;
       });
       if (jumpToFirstUnlabelled) {
-        const first = state.filtered.findIndex(record => state.mode === 'ocr'
-          ? !record.expectedOcrText
-          : !record.actualCategory);
+        const first = state.filtered.findIndex(record => !record.actualCategory);
         state.index = first >= 0 ? first : 0;
       } else {
         state.index = Math.min(state.index, Math.max(0, state.filtered.length - 1));
@@ -567,7 +484,6 @@ const HTML = String.raw`<!doctype html>
       elements.fullSize.href = record.fullSizeImageUrl;
       elements.ocrImage.href = record.ocrVisualizationUrl || '#';
       elements.ocrImage.style.display = record.ocrVisualizationUrl ? '' : 'none';
-      elements.expectedOcr.value = record.expectedOcrText || '';
       elements.ocrText.textContent = record.ocrDisplayText || 'No OCR text';
       elements.ocrMeta.textContent = record.ocrStatus
         ? [
@@ -607,19 +523,13 @@ const HTML = String.raw`<!doctype html>
         const response = await fetch('/api/label', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoId: record.photoId, actualCategory: category, expectedOcrText: elements.expectedOcr.value }),
+          body: JSON.stringify({ photoId: record.photoId, actualCategory: category }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Save failed.');
         const wasUnlabelled = !record.actualCategory;
         record.actualCategory = category;
-        record.expectedOcrText = elements.expectedOcr.value.trim();
         if (wasUnlabelled) state.labelled = result.labelled;
-        if (result.ocrEvaluation) {
-          state.ocrEligible = result.ocrEvaluation.eligibleImages;
-          state.ocrReviewed = result.ocrEvaluation.labelledImages;
-          state.ocrMeanCharacterAccuracy = result.ocrEvaluation.meanCharacterAccuracy;
-        }
         updateProgress();
         if (advance) advanceAfterSave(record.photoId);
         else render();
@@ -631,7 +541,7 @@ const HTML = String.raw`<!doctype html>
     }
 
     function advanceAfterSave(photoId) {
-      if (elements.filter.value === 'unlabelled' || elements.filter.value === 'ocr-unreviewed') {
+      if (elements.filter.value === 'unlabelled') {
         const oldIndex = state.index;
         state.filtered = state.filtered.filter(record => record.photoId !== photoId);
         state.index = Math.min(oldIndex, Math.max(0, state.filtered.length - 1));
@@ -650,7 +560,6 @@ const HTML = String.raw`<!doctype html>
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not clear the label.');
         record.actualCategory = null;
-        record.expectedOcrText = '';
         state.labelled = result.labelled;
         updateProgress();
         render();
@@ -685,19 +594,14 @@ const HTML = String.raw`<!doctype html>
       elements.showOcr.disabled = !record.ocrVisualizationUrl;
     }
     function updateProgress() {
-      const completed = state.mode === 'ocr' ? state.ocrReviewed : state.labelled;
-      const total = state.mode === 'ocr' ? state.ocrEligible : state.total;
-      const percentage = total ? (completed / total) * 100 : 0;
-      const accuracy = state.mode === 'ocr' && Number.isFinite(state.ocrMeanCharacterAccuracy)
-        ? ' · character accuracy ' + (state.ocrMeanCharacterAccuracy * 100).toFixed(1) + '%'
-        : '';
-      elements.progressText.textContent = completed + ' / ' + total + (state.mode === 'ocr' ? ' OCR reviewed (' : ' labelled (') + percentage.toFixed(1) + '%)' + accuracy;
+      const percentage = state.total ? (state.labelled / state.total) * 100 : 0;
+      elements.progressText.textContent = state.labelled + ' / ' + state.total + ' labelled (' + percentage.toFixed(1) + '%)';
       elements.progressBar.style.width = percentage + '%';
     }
     function percent(value) { return Number.isFinite(value) ? Math.round(value * 1000) / 10 + '%' : 'n.a.'; }
     function chip(text) { const span = document.createElement('span'); span.className = 'chip'; span.textContent = text; return span; }
     function setStatus(message, error = false) { elements.status.textContent = message; elements.status.style.color = error ? '#ffb4ab' : '#65d6a8'; }
-    function setControlsDisabled(disabled) { document.querySelectorAll('button.label,#saveText,#clearLabel,#skip,#next,#previous').forEach(button => { button.disabled = disabled; }); }
+    function setControlsDisabled(disabled) { document.querySelectorAll('button.label,#clearLabel,#skip,#next,#previous').forEach(button => { button.disabled = disabled; }); }
     function preloadNext() { const next = state.filtered[state.index + 1]; if (next) { const image = new Image(); image.src = next.imageUrl; } }
 
     elements.photo.addEventListener('load', () => { elements.loading.style.display = 'none'; elements.imageError.style.display = 'none'; });
@@ -720,11 +624,9 @@ const HTML = String.raw`<!doctype html>
     elements.next.addEventListener('click', () => move(1));
     elements.skip.addEventListener('click', () => move(1));
     elements.clearLabel.addEventListener('click', clearLabel);
-    elements.saveText.addEventListener('click', () => { const record = current(); if (record?.actualCategory) save(record.actualCategory, false); else setStatus('Choose a category before saving OCR text.', true); });
-    elements.copyOcr.addEventListener('click', () => { elements.expectedOcr.value = current()?.ocrText || ''; });
     document.querySelectorAll('.label').forEach(button => button.addEventListener('click', () => save(button.dataset.category)));
     document.addEventListener('keydown', event => {
-      if (['TEXTAREA','INPUT','SELECT'].includes(document.activeElement?.tagName)) return;
+      if (['INPUT','SELECT'].includes(document.activeElement?.tagName)) return;
       if (event.key >= '1' && event.key <= '4') { event.preventDefault(); save(['menu','food','interior','unknown'][Number(event.key) - 1]); }
       else if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1); }
       else if (event.key === 'ArrowRight' || event.key.toLowerCase() === 's') { event.preventDefault(); move(1); }

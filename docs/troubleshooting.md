@@ -76,12 +76,12 @@ are preserved.
 ## OCR is empty or accuracy is `n/a`
 
 - `ocr: null`: CLIP did not classify the image as a menu.
-- `ocr.status: none`: PaddleOCR ran but found no usable text.
+- `ocr.status: none`: OCR ran but found no usable text.
 - `ocr.status: failed`: recognition failed.
-- Character accuracy is `n/a` until corrected `expectedOcrText` exists.
-
-Use `npm run label:ocr` to create OCR ground truth. Category labels alone are
-not enough.
+- Character accuracy is `n/a` unless the run's labels CSV already has
+  corrected `expectedOcrText`. The manual OCR text review step was removed, so
+  new runs are not scored for OCR character accuracy. Category labels alone are
+  not enough.
 
 ## CSV cannot be saved
 

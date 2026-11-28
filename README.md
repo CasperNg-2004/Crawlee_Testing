@@ -141,8 +141,7 @@ production batch.
 | `npm run analyze:photos` | Classify photos and run OCR (RapidOCR by default). |
 | `npm run analyze:photos:resume` | Resume photo-analysis checkpoints. |
 | `npm run label:photos` | Label photo categories in a local browser. |
-| `npm run label:ocr` | Correct OCR text and measure character accuracy. |
-| `npm run analyze:photos:evaluate` | Recalculate classification and OCR metrics. |
+| `npm run analyze:photos:evaluate` | Recalculate classification metrics from your labels. |
 | `npm run parse:menu-ocr -- "<input.json>"` | Parse positioned OCR into menu offers. |
 | `npm run label:menu-ocr` | Categorize unresolved OCR price lines. |
 | `npm run match:menus -- ...` | Match typed and photographed menu offers. |

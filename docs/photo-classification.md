@@ -74,21 +74,14 @@ output\Running#N\photo-classification\csv\photo-analysis-labels.csv
 Human labels are run-specific ground truth and are never replaced automatically
 by model predictions.
 
-## OCR character review
+## OCR view in the labeller
 
-```powershell
-npm run label:ocr
-```
-
-This uses the same website in OCR mode. Correct `expectedOcrText` exactly as it
-appears in the source photo. Character accuracy is normalized Levenshtein
-similarity between corrected text and extracted OCR text. Category labels alone
-are not OCR ground truth.
-
-The viewer provides:
+There is no separate OCR text review step; it was removed to save manual time.
+The labeller shows the extracted OCR text read-only beside each menu photo, and
+provides:
 
 - **Original**: the source analysis photo.
-- **OCR boxes**: the same image with PaddleOCR polygons.
+- **OCR boxes**: the same image with OCR text polygons.
 - Cyan polygons: recognized text lines.
 - Amber polygons: lines detected as possible prices.
 - Numbered OCR text beside the image for comparison.
@@ -109,8 +102,9 @@ npm run analyze:photos:evaluate
 ```
 
 The result includes labelled sample size, accuracy, per-category precision,
-recall, F1, confusion matrix, and optional mean OCR character accuracy. Metrics
-apply only to the manually labelled sample.
+recall, F1, and confusion matrix. Metrics apply only to the manually labelled
+sample. OCR character accuracy is reported only for older runs whose labels CSV
+already contains corrected `expectedOcrText`; otherwise it is `not_evaluated`.
 
 Definitions:
 
