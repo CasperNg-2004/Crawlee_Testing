@@ -5,6 +5,48 @@ Maps café and drinks data in Malaysia, classifying photos with CLIP, reading me
 photos with RapidOCR, structuring OCR menu evidence, and comparing photographed
 menus with Google's typed menus.
 
+## Pipeline at a glance
+
+```mermaid
+flowchart TD
+    login["npm run login<br/>Sign in to the dedicated Chrome profile (once)"]
+    input[/"Places to scrape<br/>PLACE_IDS / PLACE_URLS, or QUERIES + AREAS"/]
+    scrape["npm run start:safe<br/>Google Maps scraper"]
+    scraped[("scraper/<br/>restaurants.json · CSV · Excel · photo list<br/>details, typed menu, Popular Times, photos")]
+    analyze["npm run analyze:photos<br/>CLIP sorts photos: menu / food / interior / unknown<br/>RapidOCR reads the menu photos"]
+    label{{"npm run label:photos<br/>You confirm each photo's category<br/>(only manual step)"}}
+    evaluate["npm run analyze:photos:evaluate<br/>Classification accuracy vs your labels"]
+    parse["npm run parse:menu-ocr<br/>OCR lines → dishes and prices"]
+    match["npm run match:menus<br/>Google typed menu vs menu photos"]
+    report["npm run export:report"]
+    workbook[("menu-check.xlsx<br/>Summary · Items · Review · Photos · Metrics · Info")]
+    optional["npm run label:menu-ocr<br/>(optional) review unpaired price lines"]
+
+    login --> scrape
+    input --> scrape
+    scrape --> scraped
+    scraped --> analyze
+    analyze --> label
+    label --> evaluate
+    label --> parse
+    parse --> match
+    scraped -- "typed menus" --> match
+    match --> report
+    report --> workbook
+    parse -.-> optional
+    optional -.-> parse
+
+    classDef manual fill:#fff4ce,stroke:#c9a227,color:#3d3100
+    classDef output fill:#e3f1e6,stroke:#3d8b50,color:#123d1c
+    classDef opt fill:#f1f1f1,stroke:#999,stroke-dasharray:4 3,color:#444
+    class login,label manual
+    class scraped,workbook output
+    class optional opt
+```
+
+Yellow steps need you; green boxes are the main outputs. Every command after
+`start:safe` reads and writes the same `output\Running#N` folder.
+
 Every stage of one run is saved together in a numbered folder:
 
 ```text
