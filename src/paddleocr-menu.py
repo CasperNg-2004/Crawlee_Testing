@@ -1,8 +1,9 @@
-"""Independent PaddleOCR menu-photo benchmark.
+"""PaddleOCR menu-photo worker and standalone runner.
 
-This runner does not modify the main Tesseract photo-analysis pipeline. It
+Used by analyze-photos.js when PHOTO_ANALYSIS_OCR_ENGINE=paddleocr. It
 preserves PaddleOCR text boxes and confidence so menu rows can later be paired
-with prices without guessing missing data.
+with prices without guessing missing data. Its text, line-order, and price
+helpers are also imported by rapidocr-menu.py, the default engine.
 """
 
 from __future__ import annotations

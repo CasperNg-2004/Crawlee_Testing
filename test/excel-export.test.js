@@ -16,8 +16,6 @@ test('flattens nested restaurant data into readable Excel sheets', () => {
       width: 1000, height: 800, fullSizeImageUrl: 'https://example.com/photo.jpg',
     }],
     photoScrape: { status: 'success' },
-    reviews: [{ reviewId: 'review-1', rating: 5, text: 'Good', publishedText: 'today', likes: null }],
-    reviewScrape: { status: 'success' },
     openingHours: [{ day: 'Monday', hours: '9 am–5 pm' }],
     popularTimes: { days: [{
       day: 'Monday',
@@ -31,7 +29,7 @@ test('flattens nested restaurant data into readable Excel sheets', () => {
   assert.equal(data.places.length, 1);
   assert.equal(data.menu.length, 1);
   assert.equal(data.photos.length, 2);
-  assert.equal(data.reviews.length, 1);
+  assert.equal('reviews' in data, false);
   assert.equal(data.openingHours.length, 1);
   assert.equal(data.popularTimes.length, 1);
   assert.equal(data.about.length, 1);

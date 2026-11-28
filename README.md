@@ -2,11 +2,10 @@
 
 A Windows/Node.js Crawlee and Playwright pipeline for collecting public Google
 Maps café and drinks data in Malaysia, classifying photos with CLIP, reading menu
-photos with PaddleOCR, structuring OCR menu evidence, and comparing photographed
+photos with RapidOCR, structuring OCR menu evidence, and comparing photographed
 menus with Google's typed menus.
 
-The main output is organized into numbered runs so every scraper, classification,
-OCR, parsing, and matching result stays together:
+Every stage of one run is saved together in a numbered folder:
 
 ```text
 output\Running#N\
@@ -17,7 +16,7 @@ output\Running#N\
 
 ## Documentation
 
-Detailed instructions now live in the [`docs/`](docs/README.md) folder:
+Detailed instructions live in the [`docs/`](docs/README.md) folder:
 
 | Guide | Contents |
 | --- | --- |
@@ -25,7 +24,7 @@ Detailed instructions now live in the [`docs/`](docs/README.md) folder:
 | [Setup and Google login](docs/setup-and-login.md) | Requirements, installation, technologies, and dedicated profile. |
 | [Scraper guide](docs/scraper-guide.md) | Inputs, `.env`, safe runs, menus, photos, and safety stops. |
 | [Photo classification](docs/photo-classification.md) | CLIP, manual labels, evaluation, and OCR-box images. |
-| [PaddleOCR and menu parsing](docs/paddleocr-and-menu-parsing.md) | OCR output, structured parsing, unpaired prices, and ground truth. |
+| [OCR and menu parsing](docs/paddleocr-and-menu-parsing.md) | OCR engines, structured parsing, unpaired prices, and ground truth. |
 | [Menu matching](docs/menu-matching.md) | Matching rules, statuses, metrics, and `menu-check.xlsx`. |
 | [Output reference](docs/output-reference.md) | Folder layout, record schema, and workbook sheets. |
 | [Troubleshooting](docs/troubleshooting.md) | Memory, profiles, blocks, runtime, and known gaps. |
@@ -41,14 +40,17 @@ Copy-Item .env.example .env
 npm run setup:paddleocr
 ```
 
+`setup:paddleocr` creates `.venv-paddleocr` with both RapidOCR (default) and
+PaddleOCR (alternative engine).
+
 ### 2. Sign in to the dedicated Maps profile
 
 ```powershell
 npm run login
 ```
 
-Sign in manually, confirm that a Maps place shows Menu, Photos, and Reviews, and
-close every Chrome window opened by the login command.
+Sign in manually, confirm that a Maps place shows Menu and Photos, and close
+every Chrome window opened by the login command.
 
 ### 3. Configure `.env`
 
@@ -70,7 +72,7 @@ MAX_PLACES=20
 
 `MAX_PLACES` is one shared final cap, not a per-area limit.
 
-### 4. Run the complete pipeline
+### 4. Run the pipeline
 
 Replace `Running#N` with the folder created by the scraper:
 
@@ -80,11 +82,12 @@ npm run analyze:photos
 npm run label:photos
 npm run analyze:photos:evaluate
 npm run parse:menu-ocr -- "output\Running#N\photo-classification\json\photo-analysis.json"
-npm run label:menu-ocr
-npm run parse:menu-ocr -- "output\Running#N\photo-classification\json\photo-analysis.json" --unpaired-labels "config\menu-ocr-unpaired-labels.json" --output-dir "output\Running#N\photo-analysis\menu-parsing"
 npm run match:menus -- --restaurants "output\Running#N\scraper\json\restaurants.json" --structured "output\Running#N\photo-analysis\menu-parsing\json\structured-menu.json"
 npm run export:report -- "output\Running#N\photo-analysis\menu-matching\json\menu-matches.json"
 ```
+
+`label:photos` is the only manual step: mark each photo's real category. The
+parser and matcher use those labels to choose the menu photos.
 
 The final reader-facing workbook is:
 
@@ -92,8 +95,8 @@ The final reader-facing workbook is:
 output\Running#N\photo-analysis\menu-matching\xlsx\menu-check.xlsx
 ```
 
-See the [complete command-by-command workflow](docs/README.md) before running a
-production batch.
+Optional: `npm run label:menu-ocr` reviews price lines the parser could not
+pair with a dish; see [OCR and menu parsing](docs/paddleocr-and-menu-parsing.md).
 
 ## Core capabilities
 
@@ -104,14 +107,16 @@ production batch.
   and currency
 - Business details, weekly hours, Popular Times, peaks, and About attributes
 - Five photo tabs with photo IDs, full-size URLs, dates, dimensions, and statuses
-- Star rating and review count (review text is kept on the
-  `claude/review-scraper` branch)
+- Star rating and review count from the place header
 - Malaysia brand-size lookup from a verified catalog
 - CLIP photo classification and manual ground-truth labelling
-- PaddleOCR text, polygons, prices, timing, and annotated OCR images
-- Layout-aware photo-menu parsing and unresolved-price review
+- RapidOCR text, polygons, prices, sideways-page rotation, and annotated OCR images
+- Layout-aware photo-menu parsing
 - Deterministic typed-versus-photo menu matching
 - JSON, CSV, and Excel exports
+
+Review text is not collected by this pipeline. Review scraping is kept on the
+separate `claude/review-scraper` branch.
 
 ## Data guarantees
 
@@ -129,7 +134,7 @@ production batch.
 - Phone and website remain under `contact`; address stays top-level.
 - Failed runs exit non-zero and print `RUN_SUMMARY`.
 
-## Common commands
+## Commands
 
 | Command | Purpose |
 | --- | --- |
@@ -138,30 +143,30 @@ production batch.
 | `npm run resume:safe` | Resume the same preserved queue. |
 | `npm run scrape:one -- "ChIJ..."` | Scrape one direct place. |
 | `npm run start:visible` | Run a visible-browser diagnostic. |
-| `npm run analyze:photos` | Classify photos and run OCR (RapidOCR by default). |
+| `npm run analyze:photos` | Classify photos and OCR the menu photos. |
 | `npm run analyze:photos:resume` | Resume photo-analysis checkpoints. |
 | `npm run label:photos` | Label photo categories in a local browser. |
-| `npm run analyze:photos:evaluate` | Recalculate classification metrics from your labels. |
+| `npm run analyze:photos:evaluate` | Score classification against your labels. |
 | `npm run parse:menu-ocr -- "<input.json>"` | Parse positioned OCR into menu offers. |
-| `npm run label:menu-ocr` | Categorize unresolved OCR price lines. |
 | `npm run match:menus -- ...` | Match typed and photographed menu offers. |
 | `npm run export:report -- "<menu-matches.json>"` | Build `menu-check.xlsx`. |
-| `npm run export:excel` | Rebuild scraper Excel output. |
+| `npm run export:excel` | Rebuild the scraper Excel output. |
 | `npm run export:photos` | Rebuild the client photo list. |
+| `npm run label:menu-ocr` | Optional: review unpaired OCR price lines. |
 | `npm test` | Run the Node.js test suite. |
 
-## Current verified state
+## Latest verified run (Running#4, 28 Nov 2026)
 
-- Main scraper: 20/20 places completed, 0 failed
-- Typed Google menu offers: 1,079
-- Photos classified: 600/600
-- Classification accuracy: 83.83%
-- Menu-photo recall: 96.15% (125/130)
-- PaddleOCR automatic successes: 161
-- Structured photo-menu candidates: 1,141
-- Exact photo links for matching: 130/130
-- Matched menu offers: 333
-- Matching ground-truth evaluation: not yet completed
+Measured on 10 places:
+
+- Scraper: 10/10 places, 0 failed; 46 min 40 s including ~22 min of area
+  discovery; 382 photos with no missing dates, full-size URLs, or dimensions
+- Photo analysis: 300 photos in 7 min 15 s; RapidOCR read 80 of 83 predicted
+  menu photos at 3.6 s per photo
+- Classification accuracy against manual labels: 86.3% (259/300); menu recall
+  95% (60/63), menu precision 72%
+- Matching: 39% of Google typed offers found on menu photos, 68.3% price
+  agreement (estimated; matching ground truth not yet measured)
 
 See [Troubleshooting and known gaps](docs/troubleshooting.md) before presenting
 estimated matching coverage as accuracy.
@@ -170,17 +175,18 @@ estimated matching coverage as accuracy.
 
 ```text
 src/
-  main.js                     Main Maps scraper
+  main.js                     Main Maps scraper and exports
   safe-run.js                 Restartable batch runner
-  analyze-photos.js           CLIP and integrated OCR pipeline
-  label-photos.js             Category and OCR browser reviewer
+  login.js                    Dedicated-profile Google sign-in
+  analyze-photos.js           CLIP classification and OCR pipeline
+  label-photos.js             Photo category labeller
   ocr-visualization.js        Annotated OCR images
   rapidocr-menu.py            RapidOCR worker (default OCR engine)
-  paddleocr-menu.py           PaddleOCR worker and standalone runner
+  paddleocr-menu.py           PaddleOCR worker and shared OCR helpers
   parse-menu-ocr.py           Structured photo-menu parser
-  label-menu-ocr-unpaired.js  Unresolved-price reviewer
   match-menus.py              Typed-versus-photo matcher
-  menu-match-report.js        Reader-facing workbook exporter
+  menu-match-report.js        menu-check.xlsx exporter
+  label-menu-ocr-unpaired.js  Optional unpaired-price reviewer
 config/
   malaysia-chain-counts.json
   menu-matching.json

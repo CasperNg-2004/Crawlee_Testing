@@ -125,10 +125,9 @@ payments. Missing groups are not inferred.
 ## Reviews
 
 Each place keeps its star `rating` and `reviewCount` from the place header.
-Review text (`reviews` and `reviewScrape`) is not collected: the review scraper
-is unlinked from this pipeline and kept on the `claude/review-scraper` branch.
-Outputs from earlier runs may still contain those fields, and the Excel
-workbook's Reviews sheet and Review status column are empty for new runs.
+Review text is not collected; review scraping is kept on the
+`claude/review-scraper` branch. Exports have no review-text columns or Reviews
+sheet. Older runs may still contain `reviews` and `reviewScrape` fields.
 
 ## Malaysia brand size
 

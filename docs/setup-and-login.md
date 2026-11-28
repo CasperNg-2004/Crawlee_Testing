@@ -50,7 +50,7 @@ npm run login
 ```
 
 1. Sign in to the Google account used for Maps.
-2. Open a Maps place and confirm that Menu, Reviews, and Photos are visible.
+2. Open a Maps place and confirm that Menu and Photos are visible.
 3. Close every Chrome window opened by the login command.
 4. Return to PowerShell and press Enter if requested.
 
@@ -73,8 +73,7 @@ must not run simultaneously because only one process can hold the profile lock.
 | Sharp | Decode, resize, sharpen, and annotate images. |
 | ExcelJS | Produce scraper workbooks and `menu-check.xlsx`. |
 | Python `SequenceMatcher` | Deterministic fuzzy name validation; it does not assign prices. |
-| Local browser tools | Manual photo labels, OCR corrections, and unresolved-price review. |
-| Tesseract.js | Historical fallback; RapidOCR is the current default. |
+| Local browser tools | Manual photo labels and optional unresolved-price review. |
 
 Google Maps supplies the business data and photos. Hugging Face, modelscope.cn
 (RapidOCR), and PaddleOCR are contacted for the first model download. The project does not use OpenAI,

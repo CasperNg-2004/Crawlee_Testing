@@ -1,6 +1,7 @@
 // Local browser interface for manually validating photo categories.
-// It reads the latest independent photo-analysis output and writes labels to
-// config/photo-analysis-labels.csv, which analyze-photos.js already uses.
+// It reads the newest Running#N photo-analysis output and writes labels to that
+// run's photo-classification/csv/photo-analysis-labels.csv, which
+// analyze-photos.js --evaluate-only reads.
 
 import { mkdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';

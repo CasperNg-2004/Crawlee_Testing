@@ -5,33 +5,6 @@ export const OUTPUT_TYPES = ['json', 'csv', 'xlsx', 'other'];
 export const PIPELINE_STAGES = ['scraper', 'photo-classification', 'photo-analysis'];
 const PIPELINE_RUN_PATTERN = /^Running#(\d+)$/i;
 
-export function outputTimestamp(date = new Date()) {
-  const part = (value) => String(value).padStart(2, '0');
-  return {
-    date: `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`,
-    time: `${part(date.getHours())}-${part(date.getMinutes())}-${part(date.getSeconds())}`,
-  };
-}
-
-export async function createOutputRun(baseDirectory, date = new Date()) {
-  const base = resolve(baseDirectory);
-  const timestamp = outputTimestamp(date);
-  const dateDirectory = join(base, timestamp.date);
-  await mkdir(dateDirectory, { recursive: true });
-
-  for (let suffix = 0; suffix < 100; suffix += 1) {
-    const name = suffix ? `${timestamp.time}-${String(suffix).padStart(2, '0')}` : timestamp.time;
-    const runDirectory = join(dateDirectory, name);
-    try {
-      await mkdir(runDirectory, { recursive: false });
-      return ensureOutputTypes(runDirectory);
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-    }
-  }
-  throw new Error(`Could not create a unique output run under ${dateDirectory}.`);
-}
-
 export async function createPipelineRun(baseDirectory) {
   const base = resolve(baseDirectory);
   await mkdir(base, { recursive: true });

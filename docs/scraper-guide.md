@@ -91,9 +91,9 @@ batches.
 - Five photo tabs with IDs, URLs, tabs, upload dates, and dimensions
 - Malaysia brand-size values only when a verified catalog entry exists
 
-Phone and website remain under `contact`; address is top-level. Review text is
-not collected: the review scraper is unlinked from this pipeline and kept on
-the `claude/review-scraper` branch. `rating` and `reviewCount` are still saved.
+Phone and website remain under `contact`; address is top-level. `rating` and
+`reviewCount` are saved from the place header. Review text is not collected; it
+is kept on the `claude/review-scraper` branch.
 
 ## Typed-menu rules
 

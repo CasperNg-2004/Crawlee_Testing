@@ -6,7 +6,7 @@
 //   npm run analyze:photos
 // Resume the newest interrupted analysis:
 //   npm run analyze:photos:resume
-// Recalculate accuracy after filling config/photo-analysis-labels.csv:
+// Recalculate accuracy after labelling photos with npm run label:photos:
 //   npm run analyze:photos:evaluate
 
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -16,7 +16,6 @@ import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import sharp from 'sharp';
-import { createWorker } from 'tesseract.js';
 import { env, pipeline, RawImage } from '@huggingface/transformers';
 import {
   booleanValue,
@@ -100,7 +99,6 @@ const explicitLabelsPath = process.env.PHOTO_ANALYSIS_LABELS?.trim()
   ? resolve(process.env.PHOTO_ANALYSIS_LABELS.trim())
   : null;
 const modelCacheDir = resolve(process.env.PHOTO_ANALYSIS_MODEL_CACHE?.trim() || '.cache/transformers');
-const ocrCacheDir = resolve(process.env.PHOTO_ANALYSIS_OCR_CACHE?.trim() || '.cache/tesseract');
 const ocrResultCacheDir = resolve(
   process.env.PHOTO_ANALYSIS_OCR_RESULT_CACHE?.trim() || '.cache/photo-analysis-ocr',
 );
@@ -111,7 +109,6 @@ const ocrResultCacheEnabled = booleanValue(
 const ocrEngine = (process.env.PHOTO_ANALYSIS_OCR_ENGINE?.trim() || 'rapidocr').toLowerCase();
 // RapidOCR and PaddleOCR share the Python environment and the model-size and
 // CPU-thread settings; both run the same PP-OCRv6 models.
-const usesPythonOcr = ocrEngine === 'rapidocr' || ocrEngine === 'paddleocr';
 const PYTHON_OCR_WORKERS = {
   paddleocr: { label: 'PaddleOCR', script: 'src/paddleocr-menu.py', prefix: 'PADDLEOCR_WORKER' },
   rapidocr: { label: 'RapidOCR', script: 'src/rapidocr-menu.py', prefix: 'RAPIDOCR_WORKER' },
@@ -131,17 +128,13 @@ const requestTimeoutMs = positiveInteger(process.env.PHOTO_ANALYSIS_REQUEST_TIME
 const delayMs = nonNegativeInteger(process.env.PHOTO_ANALYSIS_DELAY_MS, 0);
 const minimumCategoryScore = decimalBetweenZeroAndOne(process.env.PHOTO_ANALYSIS_MIN_SCORE, 0.42);
 const minimumCategoryMargin = decimalBetweenZeroAndOne(process.env.PHOTO_ANALYSIS_MIN_MARGIN, 0.08);
-const ocrLanguages = (process.env.PHOTO_ANALYSIS_OCR_LANGUAGES?.trim() || 'eng+msa')
-  .split(/[+,|]/)
-  .map((language) => language.trim())
-  .filter(Boolean);
 const requestedPlaceNames = (process.env.PHOTO_ANALYSIS_PLACES?.trim() || '')
   .split('|')
   .map((name) => name.trim().toLowerCase())
   .filter(Boolean);
 
-if (!['rapidocr', 'paddleocr', 'tesseract'].includes(ocrEngine)) {
-  throw new Error('PHOTO_ANALYSIS_OCR_ENGINE must be "rapidocr", "paddleocr", or "tesseract".');
+if (!['rapidocr', 'paddleocr'].includes(ocrEngine)) {
+  throw new Error('PHOTO_ANALYSIS_OCR_ENGINE must be "rapidocr" or "paddleocr".');
 }
 if (!['tiny', 'small', 'medium'].includes(paddleModelSize)) {
   throw new Error('PHOTO_ANALYSIS_PADDLE_MODEL_SIZE must be "tiny", "small", or "medium".');
@@ -152,7 +145,6 @@ env.allowRemoteModels = true;
 
 await mkdir(pipelineOutputRoot, { recursive: true });
 await mkdir(modelCacheDir, { recursive: true });
-await mkdir(ocrCacheDir, { recursive: true });
 if (ocrResultCacheEnabled) await mkdir(ocrResultCacheDir, { recursive: true });
 
 if (evaluateOnly) {
@@ -210,13 +202,11 @@ async function runAnalysis() {
   let ocrRunner = null;
   try {
     if (pendingPlaces.length) {
-      if (usesPythonOcr) {
-        await access(paddlePythonPath).catch(() => {
-          throw new Error(
-            `OCR Python was not found at ${paddlePythonPath}. Run npm run setup:paddleocr first.`,
-          );
-        });
-      }
+      await access(paddlePythonPath).catch(() => {
+        throw new Error(
+          `OCR Python was not found at ${paddlePythonPath}. Run npm run setup:paddleocr first.`,
+        );
+      });
       console.log('Loading image classification model. The first run downloads and caches its files.');
       classifier = await pipeline('zero-shot-image-classification', modelId, {
         dtype: modelDtype,
@@ -238,9 +228,7 @@ async function runAnalysis() {
         const result = await analyzePhoto(photo, classifier, async () => {
           if (!ocrRunner) {
             console.log(`  Starting the reusable ${ocrEngine} OCR worker.`);
-            ocrRunner = usesPythonOcr
-              ? await createPythonOcrRunner(join(runRoot, 'other', `.${ocrEngine}-temp`))
-              : await createTesseractOcrRunner();
+            ocrRunner = await createPythonOcrRunner(join(runRoot, 'other', `.${ocrEngine}-temp`));
           }
           return ocrRunner;
         });
@@ -353,7 +341,6 @@ async function analyzePhoto(photo, classifier, getOcrWorker) {
         result.ocr = {
           status: 'failed',
           engine: ocrEngine,
-          languages: ocrEngine === 'tesseract' ? ocrLanguages : null,
           confidence: null,
           text: null,
           lines: null,
@@ -375,8 +362,7 @@ async function recognizeWithOcrCache({ photo, imageUrl, buffer, getOcrWorker }) 
     imageUrl,
     engine: ocrEngine,
     imageSize: ocrImageSize,
-    modelSize: usesPythonOcr ? paddleModelSize : null,
-    languages: ocrEngine === 'tesseract' ? ocrLanguages : null,
+    modelSize: paddleModelSize,
   });
   if (ocrResultCacheEnabled) {
     const cached = await readPhotoOcrCache(ocrResultCacheDir, cacheKey);
@@ -404,43 +390,6 @@ async function recognizeWithOcrCache({ photo, imageUrl, buffer, getOcrWorker }) 
       status: ocrResultCacheEnabled ? 'miss' : 'disabled',
       key: ocrResultCacheEnabled ? cacheKey : null,
       sourceElapsedSeconds: null,
-    },
-  };
-}
-
-async function createTesseractOcrRunner() {
-  const worker = await createWorker(ocrLanguages.join('+'), 1, {
-    cachePath: ocrCacheDir,
-    logger: ocrProgressLogger(),
-  });
-  await worker.setParameters({ preserve_interword_spaces: '1' });
-  return {
-    async recognize(buffer) {
-      const started = Date.now();
-      const ocrInput = await sharp(buffer, { failOn: 'warning' })
-        .rotate()
-        .resize({ width: ocrImageSize, height: ocrImageSize, fit: 'inside', withoutEnlargement: true })
-        .grayscale()
-        .normalize()
-        .sharpen()
-        .png()
-        .toBuffer();
-      const recognized = await worker.recognize(ocrInput, { rotateAuto: true });
-      const text = cleanOcrText(recognized.data.text);
-      return {
-        status: text ? 'success' : 'none',
-        engine: 'tesseract',
-        languages: ocrLanguages,
-        confidence: numberOrNull(recognized.data.confidence),
-        text: text || null,
-        lines: null,
-        priceCandidates: null,
-        elapsedSeconds: round((Date.now() - started) / 1_000, 3),
-        error: null,
-      };
-    },
-    async terminate() {
-      await worker.terminate();
     },
   };
 }
@@ -663,10 +612,9 @@ function createEmptyReport(startedAt) {
       minimumCategoryScore,
       minimumCategoryMargin,
       ocrEngine,
-      ocrLanguages: ocrEngine === 'tesseract' ? ocrLanguages : null,
       ocrImageSize,
-      paddleModelSize: usesPythonOcr ? paddleModelSize : null,
-      paddleCpuThreads: usesPythonOcr ? paddleCpuThreads : null,
+      paddleModelSize,
+      paddleCpuThreads,
       ocrResultCacheEnabled,
       ocrResultCacheDirectory: ocrResultCacheEnabled ? ocrResultCacheDir : null,
       visualizationMode: 'on_demand',
@@ -949,19 +897,6 @@ function modelProgressLogger() {
     if (lastPercentByFile.get(progress.file) === rounded) return;
     lastPercentByFile.set(progress.file, rounded);
     if (rounded % 20 === 0 || rounded === 100) console.log(`  Model ${progress.file}: ${rounded}%`);
-  };
-}
-
-function ocrProgressLogger() {
-  let lastProgress = -1;
-  return (message) => {
-    if (message.status !== 'recognizing text' || !Number.isFinite(message.progress)) return;
-    const rounded = Math.floor(message.progress * 4) * 25;
-    if (rounded > lastProgress && rounded < 100) {
-      lastProgress = rounded;
-      console.log(`  OCR progress: ${rounded}%`);
-    }
-    if (rounded >= 100) lastProgress = -1;
   };
 }
 

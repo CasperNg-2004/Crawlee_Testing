@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   PlaywrightCrawler,
@@ -350,9 +350,8 @@ router.addHandler('DETAIL', async ({ page, request, pushData, log: requestLog })
   delete details.popularTimeLabels;
   const menuResult = await extractGoogleMenu(page);
   const about = await extractAbout(page);
-  // Review text scraping is unlinked from this pipeline; it lives on the
-  // `claude/review-scraper` branch. `rating` and `reviewCount` still come from
-  // the place header above.
+  // `rating` and `reviewCount` come from the place header above. Review text is
+  // collected only on the `claude/review-scraper` branch.
   const photoResult = scrapePhotos
     ? await extractGooglePhotos(page, canonicalUrl, requestLog)
     : { photos: null, photoScrape: null };
@@ -2450,7 +2449,6 @@ function toCsv(items) {
     'category', 'businessStatus', 'brandSize', 'numberOfOutlets',
     'address', 'contact', 'reviewCount', 'priceLevel', 'openingHours', 'menu', 'menuScrape',
     'popularTimes', 'peakHours', 'query', 'about', 'photos', 'photoScrape',
-    'reviews', 'reviewScrape',
     'googleMapsUrl', 'scrapedAt',
   ];
   const escape = (value) => {

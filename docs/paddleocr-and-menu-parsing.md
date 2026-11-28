@@ -15,7 +15,6 @@ inside each automatically detected menu photo in `photo-analysis.json`.
 | --- | --- | --- |
 | `rapidocr` (default) | RapidOCR 3.10 on ONNX Runtime, PP-OCRv6 models | Normal runs. |
 | `paddleocr` | PaddleOCR 3.7 on PaddlePaddle, PP-OCRv6 models | Comparison and reproducing older runs. |
-| `tesseract` | Tesseract.js | Old Tesseract checkpoints only. |
 
 RapidOCR and PaddleOCR run the same PP-OCRv6 detection and recognition models
 and share `PHOTO_ANALYSIS_PADDLE_MODEL_SIZE` and
@@ -40,7 +39,7 @@ sideways page) or mean line confidence is below 0.93, it also reads the page at
 90, 180, and 270 degrees and keeps the rotation with the most confident lines,
 minus lines the text-line classifier had to flip. The record's `pageRotation`
 is the clockwise rotation applied, and line boxes use that rotated page's
-coordinates. The OCR review overlay rotates the photo to match.
+coordinates. The labeller's OCR boxes view rotates the photo to match.
 
 The OCR result cache key includes the engine, so switching engines never reuses
 the other engine's text. A resumed run must keep its checkpoint's engine.

@@ -21,7 +21,6 @@ export function buildExcelData(records) {
     places: [],
     menu: [],
     photos: [],
-    reviews: [],
     openingHours: [],
     popularTimes: [],
     about: [],
@@ -53,8 +52,6 @@ export function buildExcelData(records) {
       menuItemCount: record.menuScrape?.itemCount ?? countMenuItems(record.menu),
       photoStatus: record.photoScrape?.status ?? null,
       photoCount: record.photos?.length ?? 0,
-      reviewStatus: record.reviewScrape?.status ?? null,
-      scrapedReviewCount: record.reviews?.length ?? 0,
       peakHours: Array.isArray(record.peakHours) ? record.peakHours.join(' | ') : null,
       googleMapsUrl: record.googleMapsUrl ?? null,
       scrapedAt: dateOrNull(record.scrapedAt),
@@ -87,17 +84,6 @@ export function buildExcelData(records) {
           fullSizeImageUrl: photo.fullSizeImageUrl ?? null,
         });
       }
-    }
-
-    for (const review of record.reviews || []) {
-      data.reviews.push({
-        ...place,
-        reviewId: review.reviewId ?? null,
-        rating: review.rating ?? null,
-        publishedText: review.publishedText ?? null,
-        text: review.text ?? null,
-        likes: review.likes ?? null,
-      });
     }
 
     for (const hours of record.openingHours || []) {
@@ -165,7 +151,6 @@ export async function exportRestaurantsToExcel(records, filePath) {
     writePlacesSheet(workbook, data.places);
     writeSimpleSheet(workbook, 'Menu', menuColumns(), data.menu, { tabColor: 'FF70AD47' });
     writeSimpleSheet(workbook, 'Photos', photoColumns(), data.photos, { tabColor: 'FF5B9BD5' });
-    writeSimpleSheet(workbook, 'Reviews', reviewColumns(), data.reviews, { tabColor: 'FFA5A5A5' });
     writeSimpleSheet(
       workbook, 'Opening Hours', openingHoursColumns(), data.openingHours, { tabColor: 'FFFFC000' },
     );
@@ -193,7 +178,6 @@ function writePlacesSheet(workbook, rows) {
     });
     styleSharedStatusCell(row.getCell('menuStatus'), value.menuStatus, STATUS_COLORS);
     styleSharedStatusCell(row.getCell('photoStatus'), value.photoStatus, STATUS_COLORS);
-    styleSharedStatusCell(row.getCell('reviewStatus'), value.reviewStatus, STATUS_COLORS);
     styleLinkCell(row.getCell('website'));
     styleLinkCell(row.getCell('googleMapsUrl'));
     row.commit();
@@ -226,8 +210,6 @@ function placeColumns() {
     column('Price level', 'priceLevel', 18), column('Menu status', 'menuStatus', 14),
     column('Menu tab exists', 'menuTabExists', 14), column('Menu item count', 'menuItemCount', 15, false, '#,##0'),
     column('Photo status', 'photoStatus', 14), column('Photo count', 'photoCount', 13, false, '#,##0'),
-    column('Review status', 'reviewStatus', 14),
-    column('Scraped review count', 'scrapedReviewCount', 18, false, '#,##0'),
     column('Peak hours', 'peakHours', 38, true), column('Google Maps URL', 'googleMapsUrl', 38),
     column('Scraped at', 'scrapedAt', 19, false, 'yyyy-mm-dd hh:mm'),
   ];
@@ -249,15 +231,6 @@ function photoColumns() {
     column('Upload date', 'uploadDate', 16), column('Width', 'width', 10, false, '#,##0'),
     column('Height', 'height', 10, false, '#,##0'),
     column('Full-size image URL', 'fullSizeImageUrl', 50),
-  ];
-}
-
-function reviewColumns() {
-  return [
-    column('Place ID', 'placeId', 28), column('Shop name', 'shopName', 34, true),
-    column('Review ID', 'reviewId', 38), column('Rating', 'rating', 9, false, '0'),
-    column('Published', 'publishedText', 16), column('Review text', 'text', 80, true),
-    column('Likes', 'likes', 9, false, '#,##0'),
   ];
 }
 
