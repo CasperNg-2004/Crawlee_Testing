@@ -17,34 +17,37 @@ guides in pipeline order.
 ## Complete pipeline
 
 ```text
-Google login
+Google login (once)
     ↓
-Main scraper → restaurants.json / CSV / Excel / photo list
+npm run run:scrape
+    Main scraper → restaurants.json / CSV / Excel / photo list
+    CLIP photo classification + RapidOCR on menu photos
     ↓
-CLIP photo classification + RapidOCR
-    ↓
-Manual photo category labels
-    ↓
-Structured menu-photo parsing
-    ↓
-Typed-menu versus photo-menu matching
-    ↓
-menu-check.xlsx
+npm run run:report
+    Structured menu-photo parsing
+    Typed-menu versus photo-menu matching
+    menu-check.xlsx
+```
+
+Optional accuracy check, at any time after `run:scrape`:
+
+```text
+npm run accuracy:label   → confirm photo categories
+npm run accuracy:score   → classification accuracy, precision, recall
+npm run run:report       → rebuild menu-check.xlsx from the confirmed menus
 ```
 
 ## Normal command order
 
-Replace `Running#N` with the folder created by your scrape.
-
 ```powershell
-npm run start:safe
-npm run analyze:photos
-npm run label:photos
-npm run analyze:photos:evaluate
-npm run parse:menu-ocr -- "output\Running#N\photo-classification\json\photo-analysis.json"
-npm run match:menus -- --restaurants "output\Running#N\scraper\json\restaurants.json" --structured "output\Running#N\photo-analysis\menu-parsing\json\structured-menu.json"
-npm run export:report -- "output\Running#N\photo-analysis\menu-matching\json\menu-matches.json"
+npm run run:scrape
+npm run run:report
 ```
+
+Both commands use the newest `output\Running#N`. For an older run, use
+`npm run run:report -- "output\Running#N"`. The individual commands
+(`start:safe`, `analyze:photos`, `parse:menu-ocr`, `match:menus`,
+`export:report`) remain available for re-running a single step.
 
 To review price lines the parser could not pair with a dish (optional), run
 `npm run label:menu-ocr` after parsing and parse again with `--unpaired-labels`;

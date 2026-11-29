@@ -3,7 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
-import { buildMenuMatchReportData, writeMenuMatchReport } from '../src/menu-match-report.js';
+import {
+  buildMenuMatchReportData,
+  describeMenuPhotoSource,
+  writeMenuMatchReport,
+} from '../src/menu-match-report.js';
 
 const fixture = {
   generatedAt: '2026-11-14T00:00:00Z',
@@ -69,4 +73,22 @@ test('writes workbook structure, filters, links, and review dropdown', async () 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('Info sheet says whether a person confirmed the menu photos', () => {
+  assert.equal(
+    describeMenuPhotoSource({ menuPhotoSelection: 'manual_menu_labels', menuPhotoCount: 63 }),
+    'Confirmed by manual labels (63 photos)',
+  );
+  assert.match(
+    describeMenuPhotoSource({ menuPhotoSelection: 'predicted_menu', menuPhotoCount: 83 }),
+    /^Model predictions, not checked by a person \(83 photos\)\. Run npm run accuracy:label/,
+  );
+  assert.match(describeMenuPhotoSource({}), /^Not recorded/);
+  const data = buildMenuMatchReportData({
+    ...fixture,
+    settings: { ...fixture.settings, menuPhotoSelection: 'manual_menu_labels', menuPhotoCount: 1 },
+  });
+  assert.deepEqual(data.info.find((row) => row.key === 'Menu photos'),
+    { key: 'Menu photos', value: 'Confirmed by manual labels (1 photo)' });
 });

@@ -10,7 +10,7 @@ import {
   styleLinkCell,
   styleStatusCell,
 } from './excel-utils.js';
-import { outputFile, outputRunForFile } from './output-paths.js';
+import { findLatestPipelineFile, outputFile, outputRunForFile } from './output-paths.js';
 const STATUS_COLORS = {
   MATCH: { fill: 'FFE2F0D9', font: 'FF375623' },
   PRICE_DIFF: { fill: 'FFFFF2CC', font: 'FF7F6000' },
@@ -131,6 +131,7 @@ export function buildMenuMatchReportData(result) {
   const inputs = result.inputFiles || {};
   info.push(
     { key: 'Run date', value: result.generatedAt ?? null },
+    { key: 'Menu photos', value: describeMenuPhotoSource(result.settings) },
     { key: 'Restaurants input', value: inputs.restaurants ?? null },
     { key: 'Structured menu input', value: inputs.structured ?? null },
     { key: 'Photo map', value: inputs.photoMap ?? null },
@@ -340,13 +341,37 @@ function numberText(value) {
   return typeof value === 'number' ? String(value) : null;
 }
 
+// Tells the reader whether a person confirmed which photos are menus.
+export function describeMenuPhotoSource(settings) {
+  const total = settings?.menuPhotoCount;
+  const count = Number.isFinite(total) ? ` (${total} photo${total === 1 ? '' : 's'})` : '';
+  switch (settings?.menuPhotoSelection) {
+    case 'manual_menu_labels':
+      return `Confirmed by manual labels${count}`;
+    case 'predicted_menu':
+      return `Model predictions, not checked by a person${count}. Run npm run accuracy:label, then npm run run:report, for a checked report.`;
+    case 'all_source_images':
+      return `All supplied OCR images${count}`;
+    default:
+      return 'Not recorded (report built before this field existed)';
+  }
+}
+
 function formatMetric(value) {
   return typeof value === 'number' ? value.toFixed(3) : 'n/a';
 }
 
 async function main() {
-  const inputPath = resolve(process.argv[2] || '');
-  if (!process.argv[2]) throw new Error('Usage: npm run export:report -- <menu-matches.json>');
+  // With no argument, use the newest Running#N that has match results.
+  const inputPath = process.argv[2]
+    ? resolve(process.argv[2])
+    : await findLatestPipelineFile(
+      resolve(process.env.OUTPUT_ROOT?.trim() || 'output'),
+      'photo-analysis/menu-matching/json/menu-matches.json',
+    );
+  if (!inputPath) {
+    throw new Error('No menu-matches.json found. Run npm run run:report, or pass a menu-matches.json path.');
+  }
   const parsed = JSON.parse(await readFile(inputPath, 'utf8'));
   const outputPath = outputFile(outputRunForFile(inputPath), 'xlsx', 'menu-check.xlsx');
   const counts = await writeMenuMatchReport(parsed, outputPath);

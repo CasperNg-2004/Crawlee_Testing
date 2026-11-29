@@ -11,41 +11,42 @@ menus with Google's typed menus.
 flowchart TD
     login["npm run login<br/>Sign in to the dedicated Chrome profile (once)"]
     input[/"Places to scrape<br/>PLACE_IDS / PLACE_URLS, or QUERIES + AREAS"/]
-    scrape["npm run start:safe<br/>Google Maps scraper"]
-    scraped[("scraper/<br/>restaurants.json · CSV · Excel · photo list<br/>details, typed menu, Popular Times, photos")]
-    analyze["npm run analyze:photos<br/>CLIP sorts photos: menu / food / interior / unknown<br/>RapidOCR reads the menu photos"]
-    label{{"npm run label:photos<br/>You confirm each photo's category<br/>(only manual step)"}}
-    evaluate["npm run analyze:photos:evaluate<br/>Classification accuracy vs your labels"]
-    parse["npm run parse:menu-ocr<br/>OCR lines → dishes and prices"]
-    match["npm run match:menus<br/>Google typed menu vs menu photos"]
-    report["npm run export:report"]
-    workbook[("menu-check.xlsx<br/>Summary · Items · Review · Photos · Metrics · Info")]
-    optional["npm run label:menu-ocr<br/>(optional) review unpaired price lines"]
 
-    login --> scrape
-    input --> scrape
-    scrape --> scraped
-    scraped --> analyze
-    analyze --> label
-    label --> evaluate
-    label --> parse
-    parse --> match
-    scraped -- "typed menus" --> match
-    match --> report
-    report --> workbook
-    parse -.-> optional
-    optional -.-> parse
+    subgraph main["Main process: two commands, no manual step"]
+        runscrape["npm run run:scrape<br/>Scrape Google Maps, then classify photos (CLIP)<br/>and read menu photos (RapidOCR)"]
+        scraped[("scraper/ + photo-classification/<br/>restaurants.json · CSV · Excel · photo list<br/>photo categories and menu OCR")]
+        runreport["npm run run:report<br/>Parse menu photos → match with Google's typed menu<br/>→ build the workbook"]
+        workbook[("menu-check.xlsx<br/>Summary · Items · Review · Photos · Metrics · Info")]
+    end
+
+    subgraph accuracy["Accuracy check: only when you want it"]
+        label{{"npm run accuracy:label<br/>You confirm each photo's category"}}
+        score["npm run accuracy:score<br/>Model accuracy, menu precision and recall"]
+    end
+
+    login --> runscrape
+    input --> runscrape
+    runscrape --> scraped
+    scraped --> runreport
+    runreport --> workbook
+    scraped -.-> label
+    label -.-> score
+    label -. "run:report again uses<br/>your confirmed menus" .-> runreport
 
     classDef manual fill:#fff4ce,stroke:#c9a227,color:#3d3100
     classDef output fill:#e3f1e6,stroke:#3d8b50,color:#123d1c
     classDef opt fill:#f1f1f1,stroke:#999,stroke-dasharray:4 3,color:#444
     class login,label manual
     class scraped,workbook output
-    class optional opt
+    class score opt
 ```
 
-Yellow steps need you; green boxes are the main outputs. Every command after
-`start:safe` reads and writes the same `output\Running#N` folder.
+Yellow steps need you; green boxes are the outputs. Both main commands use the
+newest `output\Running#N` folder, so there are no paths to type.
+
+Without the accuracy check, `run:report` uses the model's menu-photo guesses.
+After `accuracy:label`, running `run:report` again uses the menus you
+confirmed. The workbook's Info sheet always says which was used.
 
 Every stage of one run is saved together in a numbered folder:
 
@@ -116,29 +117,34 @@ MAX_PLACES=20
 
 ### 4. Run the pipeline
 
-Replace `Running#N` with the folder created by the scraper:
-
 ```powershell
-npm run start:safe
-npm run analyze:photos
-npm run label:photos
-npm run analyze:photos:evaluate
-npm run parse:menu-ocr -- "output\Running#N\photo-classification\json\photo-analysis.json"
-npm run match:menus -- --restaurants "output\Running#N\scraper\json\restaurants.json" --structured "output\Running#N\photo-analysis\menu-parsing\json\structured-menu.json"
-npm run export:report -- "output\Running#N\photo-analysis\menu-matching\json\menu-matches.json"
+npm run run:scrape
+npm run run:report
 ```
 
-`label:photos` is the only manual step: mark each photo's real category. The
-parser and matcher use those labels to choose the menu photos.
-
-The final reader-facing workbook is:
+`run:scrape` runs the scraper and then photo analysis. `run:report` parses the
+menu photos, matches them with Google's typed menus, and builds:
 
 ```text
 output\Running#N\photo-analysis\menu-matching\xlsx\menu-check.xlsx
 ```
 
-Optional: `npm run label:menu-ocr` reviews price lines the parser could not
-pair with a dish; see [OCR and menu parsing](docs/paddleocr-and-menu-parsing.md).
+To build the report for an older run: `npm run run:report -- "output\Running#2"`.
+
+### 5. Optional: check accuracy
+
+```powershell
+npm run accuracy:label
+npm run accuracy:score
+npm run run:report
+```
+
+`accuracy:label` opens a local page where you confirm each photo's category.
+`accuracy:score` reports how often the model was right. Running `run:report`
+again rebuilds the workbook using your confirmed menu photos.
+
+If a scrape is interrupted, finish it with `npm run resume:safe`, then run
+`npm run analyze:photos` and `npm run run:report`.
 
 ## Core capabilities
 
@@ -151,7 +157,7 @@ pair with a dish; see [OCR and menu parsing](docs/paddleocr-and-menu-parsing.md)
 - Five photo tabs with photo IDs, full-size URLs, dates, dimensions, and statuses
 - Star rating and review count from the place header
 - Malaysia brand-size lookup from a verified catalog
-- CLIP photo classification and manual ground-truth labelling
+- CLIP photo classification, with optional manual labelling to measure accuracy
 - RapidOCR text, polygons, prices, sideways-page rotation, and annotated OCR images
 - Layout-aware photo-menu parsing
 - Deterministic typed-versus-photo menu matching
@@ -178,20 +184,36 @@ separate `claude/review-scraper` branch.
 
 ## Commands
 
+Main process:
+
 | Command | Purpose |
 | --- | --- |
 | `npm run login` | Open the dedicated profile for manual Google sign-in. |
+| `npm run run:scrape` | Scrape a fresh batch, then classify photos and OCR the menus. |
+| `npm run run:report` | Parse, match, and build `menu-check.xlsx` for the newest run. |
+
+Accuracy check (optional):
+
+| Command | Purpose |
+| --- | --- |
+| `npm run accuracy:label` | Confirm photo categories in a local browser. |
+| `npm run accuracy:score` | Score the model against your labels. |
+
+Individual steps (used by the commands above; still available):
+
+| Command | Purpose |
+| --- | --- |
 | `npm run start:safe` | Start a fresh restartable batch. |
 | `npm run resume:safe` | Resume the same preserved queue. |
 | `npm run scrape:one -- "ChIJ..."` | Scrape one direct place. |
 | `npm run start:visible` | Run a visible-browser diagnostic. |
 | `npm run analyze:photos` | Classify photos and OCR the menu photos. |
 | `npm run analyze:photos:resume` | Resume photo-analysis checkpoints. |
-| `npm run label:photos` | Label photo categories in a local browser. |
-| `npm run analyze:photos:evaluate` | Score classification against your labels. |
+| `npm run label:photos` | Same as `accuracy:label`. |
+| `npm run analyze:photos:evaluate` | Same as `accuracy:score`. |
 | `npm run parse:menu-ocr -- "<input.json>"` | Parse positioned OCR into menu offers. |
 | `npm run match:menus -- ...` | Match typed and photographed menu offers. |
-| `npm run export:report -- "<menu-matches.json>"` | Build `menu-check.xlsx`. |
+| `npm run export:report` | Rebuild `menu-check.xlsx` (newest run, or pass a `menu-matches.json`). |
 | `npm run export:excel` | Rebuild the scraper Excel output. |
 | `npm run export:photos` | Rebuild the client photo list. |
 | `npm run label:menu-ocr` | Optional: review unpaired OCR price lines. |
@@ -221,7 +243,8 @@ src/
   safe-run.js                 Restartable batch runner
   login.js                    Dedicated-profile Google sign-in
   analyze-photos.js           CLIP classification and OCR pipeline
-  label-photos.js             Photo category labeller
+  label-photos.js             Photo category labeller (accuracy check)
+  run-report.js               run:report: parse → match → workbook
   ocr-visualization.js        Annotated OCR images
   rapidocr-menu.py            RapidOCR worker (default OCR engine)
   paddleocr-menu.py           PaddleOCR worker and shared OCR helpers

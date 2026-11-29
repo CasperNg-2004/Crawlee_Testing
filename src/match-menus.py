@@ -691,6 +691,10 @@ def run_matching(
             "acceptThreshold": config["acceptThreshold"], "reviewThreshold": config["reviewThreshold"],
             "closeAlternativeDelta": config["closeAlternativeDelta"], "assignment": "deterministic_greedy",
             "photoLinkPriority": ["structured_image", "photo_map", "filename_convention"],
+            # Which photos the parser treated as menus: "manual_menu_labels"
+            # (confirmed by a person) or "predicted_menu" (model only).
+            "menuPhotoSelection": (structured.get("settings") or {}).get("photoSelection"),
+            "menuPhotoCount": len(structured.get("images") or []),
         },
         "counts": {"places": len(places), "linkedImages": sum(len(place["photos"]) for place in places),
                    "unlinkedImages": len(unlinked), "itemRows": len(all_rows), **status_counts(all_rows)},

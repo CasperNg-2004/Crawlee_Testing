@@ -56,11 +56,21 @@ PHOTO_ANALYSIS_OCR_RESULT_CACHE=.cache/photo-analysis-ocr
 
 CLIP scores rank the configured prompts. They are not calibrated probabilities.
 
-## Manual category labelling
+## Optional accuracy check: manual category labelling
+
+Labelling is optional. Without it, `npm run run:report` uses CLIP's predicted
+menu photos and the `menu-check.xlsx` Info sheet says so. Label a run when you
+want to measure accuracy or produce a checked report:
 
 ```powershell
-npm run label:photos
+npm run accuracy:label
+npm run accuracy:score
+npm run run:report
 ```
+
+`accuracy:label` is the same as `label:photos`; `accuracy:score` is the same as
+`analyze:photos:evaluate`. Running `run:report` again rebuilds the workbook
+from the menu photos you confirmed.
 
 The local browser opens at `http://127.0.0.1:3789` and loads the newest completed
 classification run. Use `PHOTO_LABEL_INPUT` to pin an older `Running#N`.
@@ -98,7 +108,7 @@ original full-size photo is never overwritten.
 ## Calculate evaluation metrics
 
 ```powershell
-npm run analyze:photos:evaluate
+npm run accuracy:score
 ```
 
 The result includes labelled sample size, accuracy, per-category precision,

@@ -270,7 +270,8 @@ async function runAnalysis() {
   console.log(`Results: ${finalPath}`);
   console.log(`Validation template: ${outputFile(runRoot, 'csv', 'photo-labels-template.csv')}`);
   if (report.evaluation.status !== 'evaluated') {
-    console.log(`Precision is not available yet: ${report.evaluation.note}`);
+    console.log(`Accuracy not measured. ${report.evaluation.note}`);
+    console.log('Next: npm run run:report builds menu-check.xlsx.');
   }
 }
 
@@ -669,7 +670,7 @@ function evaluatePredictions(restaurants, labels, labelsPath) {
       perCategory: Object.fromEntries(CATEGORIES.map((category) => [category, emptyCategoryMetrics()])),
       confusionMatrix: emptyConfusionMatrix(),
       ocr: { status: 'not_evaluated', labelledImages: 0, meanCharacterAccuracy: null },
-      note: `Fill actualCategory in a generated photo-labels-template.csv, save it as ${labelsPath}, then run npm run analyze:photos:evaluate.`,
+      note: `Optional: run npm run accuracy:label to confirm photo categories (saved to ${labelsPath}), then npm run accuracy:score.`,
     };
   }
 

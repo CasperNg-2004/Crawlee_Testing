@@ -75,6 +75,14 @@ def run_one(google_items, photo_items, *, menu_status="success", images=None, ph
 
 
 class MenuMatchingTests(unittest.TestCase):
+    def test_records_which_photos_were_treated_as_menus(self):
+        structured = {"settings": {"photoSelection": "predicted_menu"}, "images": [image(), image("b.jpg")]}
+        result = MATCHER.run_matching([restaurant(items=[typed_item("Latte", 12)])], structured, {}, CONFIG)
+        self.assertEqual(result["settings"]["menuPhotoSelection"], "predicted_menu")
+        self.assertEqual(result["settings"]["menuPhotoCount"], 2)
+        older = MATCHER.run_matching([restaurant(items=[typed_item("Latte", 12)])], {"images": []}, {}, CONFIG)
+        self.assertIsNone(older["settings"]["menuPhotoSelection"])
+
     def test_exact_name_and_price_is_match(self):
         place = run_one([typed_item("Iced Latte", 12)], [photo_item("ICED LATTE", 12)])
         self.assertEqual(place["items"][0]["status"], "MATCH")

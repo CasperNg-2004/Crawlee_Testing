@@ -6,6 +6,10 @@
   "description": "A Crawlee pipeline for collecting public cafe and drinks data from Google Maps.",
   "scripts": {
     "login": "node --env-file=.env src/login.js",
+    "run:scrape": "node --env-file=.env src/safe-run.js && node --env-file=.env src/analyze-photos.js",
+    "run:report": "node --env-file=.env src/run-report.js",
+    "accuracy:label": "node --env-file=.env src/label-photos.js",
+    "accuracy:score": "node --env-file=.env src/analyze-photos.js --evaluate-only",
     "start": "node --env-file=.env src/main.js",
     "scrape:one": "node --env-file=.env src/main.js --one-place",
     "start:safe": "node --env-file=.env src/safe-run.js",
